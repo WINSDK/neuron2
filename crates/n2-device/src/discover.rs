@@ -2,8 +2,8 @@
 //! getter space (read-only), and classify each answer by its information structure. Two different
 //! devices reveal two different feature suites from this one routine.
 
-use crate::wire_exec::{PollPolicy, read_exec};
 use crate::is_razer_control_pipe;
+use crate::wire_exec::{PollPolicy, read_exec};
 use n2_transport::Transport;
 use n2_wire::ARGS_LEN;
 use std::collections::BTreeSet;

@@ -678,22 +678,6 @@ pub fn adopt_unknown(reg: &Registry) -> Result<Adoption> {
     Ok(out)
 }
 
-/// Pids of connected `razer_report` pipes the registry doesn't know (one enumeration, no device I/O).
-#[must_use]
-pub fn unknown_present(reg: &Registry) -> Vec<u16> {
-    let Ok(infos) = n2_transport::enumerate() else {
-        return Vec::new();
-    };
-    let mut pids: Vec<u16> = infos
-        .iter()
-        .filter(|i| is_razer_control_pipe(i) && !reg.knows_pid(i.vid, i.pid))
-        .map(|i| i.pid)
-        .collect();
-    pids.sort_unstable();
-    pids.dedup();
-    pids
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -702,6 +686,10 @@ mod tests {
     use n2_fs::RunDirPin;
     use n2_testkit::MockDevice;
     use std::sync::Arc;
+
+    fn unknown_pids(reg: &Registry) -> Vec<u16> {
+        reg.unknown().unwrap().iter().map(|(i, _)| i.pid).collect()
+    }
 
     fn ctx(pid: u16, product: &str) -> SynthCtx {
         SynthCtx {
@@ -917,7 +905,7 @@ mod tests {
         let mute = Arc::new(MockDevice::razer(0x00C4, "mute"));
         let _g = n2_testkit::bus(&[known, fresh, mute]);
         let reg = Registry::builtin().unwrap();
-        assert_eq!(unknown_present(&reg), vec![0xC3, 0xC4]);
+        assert_eq!(unknown_pids(&reg), vec![0xC3, 0xC4]);
 
         let r = adopt_unknown(&reg).unwrap();
         assert_eq!(r.adopted.len(), 1, "{r:?}");
@@ -932,7 +920,7 @@ mod tests {
             loaded.find_by_pid(0x1532, 0xC3).unwrap().origin,
             DefOrigin::Auto
         );
-        assert_eq!(unknown_present(&loaded), vec![0xC4]);
+        assert_eq!(unknown_pids(&loaded), vec![0xC4]);
         let again = adopt_unknown(&loaded).unwrap();
         assert!(again.adopted.is_empty());
 

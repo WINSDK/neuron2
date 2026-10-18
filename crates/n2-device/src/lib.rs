@@ -30,7 +30,7 @@ mod testutil;
 
 pub use device::{Device, matches_control};
 pub use read::{ButtonRecord, DpiTable, Storage};
-pub use registry::{Connected, Registry, builtin_def, parse_def, validate_def};
+pub use registry::{Connected, Intent, Need, Registry, builtin_def, parse_def, validate_def};
 pub use wire_exec::{PollPolicy, is_setter};
 pub use writes::{WriteGate, set_writes_paused, writes_paused};
 

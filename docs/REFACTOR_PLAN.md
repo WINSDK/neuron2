@@ -123,3 +123,9 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
 - D9: done. `n2_device::is_razer_control_pipe(&HidDeviceInfo)`; used by `discover`, `synth`
   (its private `claimed` is gone) and the CLI (`unknown`, `discover`). `Device::open` keeps its
   def-specific test (`def.vendor_id` + the def's control triple): it is not the generic predicate.
+- D10: done. `Registry::{unknown, candidates, resolve, resolve_any}` plus `Need` / `Intent` live in
+  n2-device with the CLI's rules unchanged (reads take the first match, writes refuse ambiguity,
+  the "not known yet" / "no recognized ..." messages are byte-identical). `Registry::connected`
+  now carries the "enumerating HID devices" context the CLI used to add. Deleted:
+  `Registry::{open_with_command, open_with_capability, open_unit}`, `synth::unknown_present`
+  (a sorted duplicate of `unknown`) and the CLI `session` module (its tests moved to the registry).

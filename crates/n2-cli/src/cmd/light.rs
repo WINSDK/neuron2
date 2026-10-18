@@ -4,12 +4,12 @@ use super::{Ctx, store_for};
 use crate::cli::{LightCmd, LookCmd};
 use crate::out::{Out, add_line};
 use crate::reading;
-use crate::session::{self, Intent, Need};
 use crate::spec::parse_colour;
 use crate::tips::nearest;
 use anyhow::{Result, bail};
 use n2_data::{Capability, Rgb};
 use n2_device::WriteGate;
+use n2_device::{Intent, Need};
 use n2_lighting::{KeyLayout, Look, store};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -36,7 +36,10 @@ pub fn run(ctx: &Ctx<'_>, action: Option<LightCmd>) -> Result<Out> {
 
 /// The key layout of the device that would be painted, when one is connected and known.
 fn device_layout(ctx: &Ctx<'_>) -> Option<&'static KeyLayout> {
-    let c = session::candidates(ctx.reg, ctx.pid, Need::Cap(Capability::Lighting)).ok()?;
+    let c = ctx
+        .reg
+        .candidates(ctx.pid, Need::Cap(Capability::Lighting))
+        .ok()?;
     c.first()
         .and_then(|c| c.def.lighting.as_ref())
         .and_then(KeyLayout::for_lighting)
@@ -79,12 +82,9 @@ pub fn build_look(
 }
 
 fn show(ctx: &Ctx<'_>) -> Result<Out> {
-    let d = session::resolve(
-        ctx.reg,
-        ctx.pid,
-        Need::Cap(Capability::Lighting),
-        Intent::Read,
-    )?;
+    let d = ctx
+        .reg
+        .resolve(ctx.pid, Need::Cap(Capability::Lighting), Intent::Read)?;
     let Some(l) = d.def.lighting.as_ref() else {
         bail!("no connected device has lighting")
     };
@@ -164,12 +164,9 @@ fn look_text(l: &Look) -> String {
 }
 
 fn apply(ctx: &Ctx<'_>, look: &Look, volatile: bool) -> Result<Out> {
-    let d = session::resolve(
-        ctx.reg,
-        ctx.pid,
-        Need::Cap(Capability::Lighting),
-        Intent::Write,
-    )?;
+    let d = ctx
+        .reg
+        .resolve(ctx.pid, Need::Cap(Capability::Lighting), Intent::Write)?;
     let want = store_for(volatile);
     let gate = WriteGate::new(&d)?;
     let applied = look.apply(&gate, want)?;

@@ -3,12 +3,12 @@
 use super::{Ctx, verdict};
 use crate::cli::BindCmd;
 use crate::out::{Out, add_line, pid_hex, table};
-use crate::session::{self, Intent, Need};
 use crate::spec;
 use anyhow::{Result, bail};
 use n2_bindings::{BindingSet, Button, decode, encode, read_record, record};
 use n2_data::{Capability, DeviceDef, Store};
 use n2_device::{ButtonRecord, Device, WriteGate};
+use n2_device::{Intent, Need};
 use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
@@ -71,12 +71,9 @@ fn stock_usage(def: &DeviceDef, button: Button) -> Result<u8> {
 }
 
 fn list(ctx: &Ctx<'_>, slot: u8) -> Result<Out> {
-    let d = session::resolve(
-        ctx.reg,
-        ctx.pid,
-        Need::Cap(Capability::ButtonFunction),
-        Intent::Read,
-    )?;
+    let d = ctx
+        .reg
+        .resolve(ctx.pid, Need::Cap(Capability::ButtonFunction), Intent::Read)?;
     let mut rows = Vec::new();
     let mut cells: Vec<Vec<String>> = Vec::new();
     for b in &d.def.buttons {
@@ -128,8 +125,7 @@ fn set(
     allow_unverified: bool,
 ) -> Result<Out> {
     let out = spec::parse_output(output)?;
-    let d = session::resolve(
-        ctx.reg,
+    let d = ctx.reg.resolve(
         ctx.pid,
         Need::Cap(Capability::ButtonFunction),
         Intent::Write,
@@ -151,8 +147,7 @@ fn set(
 }
 
 fn clear(ctx: &Ctx<'_>, button: Button, persist: bool) -> Result<Out> {
-    let d = session::resolve(
-        ctx.reg,
+    let d = ctx.reg.resolve(
         ctx.pid,
         Need::Cap(Capability::ButtonFunction),
         Intent::Write,
@@ -170,8 +165,7 @@ fn clear(ctx: &Ctx<'_>, button: Button, persist: bool) -> Result<Out> {
 }
 
 fn clear_all(ctx: &Ctx<'_>, persist: bool) -> Result<Out> {
-    let d = session::resolve(
-        ctx.reg,
+    let d = ctx.reg.resolve(
         ctx.pid,
         Need::Cap(Capability::ButtonFunction),
         Intent::Write,

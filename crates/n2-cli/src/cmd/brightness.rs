@@ -3,10 +3,10 @@
 use super::{Ctx, store_for, verdict};
 use crate::out::Out;
 use crate::reading;
-use crate::session::{self, Intent, Need};
 use anyhow::Result;
 use n2_data::Capability;
 use n2_device::WriteGate;
+use n2_device::{Intent, Need};
 use serde_json::json;
 
 /// The device stores brightness in 0..=255, so a read-back can differ by a rounding step.
@@ -17,24 +17,18 @@ pub fn close_enough(got: u8, want: u8) -> bool {
 
 pub fn run(ctx: &Ctx<'_>, pct: Option<u8>, volatile: bool) -> Result<Out> {
     let Some(want) = pct else {
-        let d = session::resolve(
-            ctx.reg,
-            ctx.pid,
-            Need::Cap(Capability::Brightness),
-            Intent::Read,
-        )?;
+        let d = ctx
+            .reg
+            .resolve(ctx.pid, Need::Cap(Capability::Brightness), Intent::Read)?;
         let got = reading::brightness_percent(&d)?;
         return Ok(Out::new(
             json!({ "percent": got, "requested": null, "verified": null }),
             format!("brightness: {got}%"),
         ));
     };
-    let d = session::resolve(
-        ctx.reg,
-        ctx.pid,
-        Need::Cap(Capability::SetBrightness),
-        Intent::Write,
-    )?;
+    let d = ctx
+        .reg
+        .resolve(ctx.pid, Need::Cap(Capability::SetBrightness), Intent::Write)?;
     let gate = WriteGate::new(&d)?;
     gate.set_brightness(want, store_for(volatile))?;
     let got = reading::brightness_percent(&d)?;

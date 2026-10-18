@@ -132,9 +132,14 @@ impl Registry {
     fn find_by_pid(vid, pid); fn knows_pid(vid, pid); fn defs_for_pid(vid, pid); fn find_for_pipe(&HidDeviceInfo);
     fn prefer_live_links(&self, &mut Vec<HidDeviceInfo>); fn preferred_link_for(&self, &HidDeviceInfo, &[HidDeviceInfo]);
     fn connected(&self) -> Result<Vec<Connected<'_>>>;      // recognized devices on the bus, one per (unit, pid), dead dongle links collapsed
-    fn open_with_command(&self, &str) -> Result<Device>; fn open_with_capability(&self, Capability) -> Result<Device>;
-    fn open_unit(&self, pid, unit: &str) -> Result<Device>;   // unit = HidDeviceInfo::instance()
+    fn unknown(&self) -> Result<Vec<(HidDeviceInfo, String)>>;   // Razer control pipes no def owns, one per pid, with a display name
+    fn candidates(&self, pid: Option<u16>, Need) -> Result<Vec<Connected<'_>>>;
+    fn resolve(&self, pid: Option<u16>, Need, Intent) -> Result<Device>;   // THE device-selection rule: reads take the first
+                                                       // match, writes refuse ambiguity ("several devices match ... --pid")
+    fn resolve_any(&self, pid: Option<u16>) -> Result<(Device, usize /*1-based pos*/, usize /*total*/)>;
 }
+pub enum Need { Cap(Capability), AnyOf(&'static [Capability]) }   // holds(&DeviceDef), label()
+pub enum Intent { Read, Write }
 pub struct Connected<'r> { pub def: &'r DeviceDef, pub info: HidDeviceInfo }   // borrows the registry def; .open() -> Result<Device>, .mode_name()
 pub fn parse_def(&str) -> Result<DeviceDef>;  pub fn validate_def(&DeviceDef) -> Result<()>;  pub fn builtin_def("naga"|"blackwidow")
 pub struct Device { pub def, pub pid, pub unit: String, .. }   // Debug
@@ -242,6 +247,6 @@ plan(&DeviceDef)/apply(&Device, &ApplyOptions) -> ApplyReport{applied, skipped, 
 `cmd/{device,dpi,polling,battery,brightness,light,bind,profile,setup}` (one per command group, each
 returns an `out::Out` = JSON document + human text), `out` (`--json` contract, tables), `tips` (the
 error `tip:` handler and clap usage-error rewriting), `spec` (colour/pid/output parsing and the
-catalogue), `session` (device resolution: reads take the first match, writes refuse ambiguity),
-`reading` (reads over `n2_device::read`). Command reference: `docs/CLI.md`. Tests drive the real
+catalogue), `reading` (reads over `n2_device::read`). Device selection is `Registry::resolve` in
+n2-device (the CLI's own `session` module was folded into it, REFACTOR_PLAN D10). Command reference: `docs/CLI.md`. Tests drive the real
 grammar against a phantom Naga (`testing`, `e2e`).

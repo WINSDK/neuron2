@@ -2,7 +2,7 @@
 //!
 //! Layout: [`cli`] is the grammar, [`cmd`] has one module per command group, [`out`] the output
 //! contract (`--json`, tables), [`tips`] the error "tip:" handler, [`spec`] the text specs and
-//! catalogue, [`session`] device resolution, [`reading`] device reads.
+//! catalogue, [`reading`] device reads. Device selection is `n2_device::Registry::resolve`.
 
 mod cli;
 mod cmd;
@@ -10,7 +10,6 @@ mod cmd;
 mod e2e;
 mod out;
 mod reading;
-mod session;
 mod spec;
 #[cfg(test)]
 mod testing;

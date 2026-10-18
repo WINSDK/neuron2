@@ -3,7 +3,7 @@
 
 use super::Ctx;
 use crate::out::{Out, pid_hex};
-use crate::{reading, session};
+use crate::reading;
 use anyhow::{Context, Result};
 use n2_data::Capability;
 use n2_device::synth::{self, SynthCtx};
@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 pub fn list(ctx: &Ctx<'_>) -> Result<Out> {
-    let found = session::connected(ctx.reg)?;
+    let found = ctx.reg.connected()?;
     let rows: Vec<Value> = found
         .iter()
         .map(|c| json!({ "name": c.def.name, "codename": c.def.codename, "pid": pid_hex(c.info.pid), "mode": c.mode_name().unwrap_or("?") }))
         .collect();
-    let unknown = session::unknown(ctx.reg)?;
+    let unknown = ctx.reg.unknown()?;
     let unknown_json: Vec<Value> = unknown
         .iter()
         .map(|(i, n)| json!({ "name": n, "pid": pid_hex(i.pid) }))
@@ -48,7 +48,7 @@ pub fn list(ctx: &Ctx<'_>) -> Result<Out> {
 }
 
 pub fn info(ctx: &Ctx<'_>) -> Result<Out> {
-    let (d, pos, total) = session::resolve_any(ctx.reg, ctx.pid)?;
+    let (d, pos, total) = ctx.reg.resolve_any(ctx.pid)?;
     Ok(describe(&d, pos, total))
 }
 
@@ -186,7 +186,7 @@ pub fn adopt(ctx: &Ctx<'_>, dry_run: bool) -> Result<Out> {
 
 /// What adoption would write, without writing: probe each unknown pipe and print the definition.
 fn adopt_preview(ctx: &Ctx<'_>) -> Result<Out> {
-    let unknown = session::unknown(ctx.reg)?;
+    let unknown = ctx.reg.unknown()?;
     let mut lines = Vec::new();
     let mut docs = Vec::new();
     for (info, _) in &unknown {

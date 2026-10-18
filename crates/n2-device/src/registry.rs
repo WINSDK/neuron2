@@ -5,11 +5,12 @@
 //! that adds no new `(vendor, pid)` is dead weight (curated shadows auto) and is dropped.
 
 use crate::device::{Device, matches_control};
-use crate::{RAZER_FEATURE_LEN, RAZER_VID};
-use anyhow::{Context, Result, bail};
+use crate::{RAZER_FEATURE_LEN, RAZER_VID, is_razer_control_pipe};
+use anyhow::{Context, Result, anyhow, bail};
 use n2_data::{Capability, DefOrigin, DeviceDef};
 use n2_transport::HidDeviceInfo;
 use n2_wire::ARGS_LEN;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -277,7 +278,7 @@ impl Registry {
     /// Every recognized device currently on the bus, best link first, one entry per
     /// (physical unit, pid). A lower-preference link whose better link is also present is dropped.
     pub fn connected(&self) -> Result<Vec<Connected<'_>>> {
-        let mut infos = n2_transport::enumerate()?;
+        let mut infos = n2_transport::enumerate().context("enumerating HID devices")?;
         self.prefer_live_links(&mut infos);
         let mut seen = BTreeSet::new();
         let defs: Vec<Option<&DeviceDef>> = infos
@@ -295,39 +296,131 @@ impl Registry {
             .collect())
     }
 
-    /// Open the first connected device whose definition exposes the named registry command.
-    pub fn open_with_command(&self, cmd: &str) -> Result<Device> {
-        match self
+    /// Razer control pipes on the bus whose pid no definition owns: one `(pipe, display name)` per
+    /// pid, in enumeration order. The name is the HID product string, or `Razer device <pid>`.
+    pub fn unknown(&self) -> Result<Vec<(HidDeviceInfo, String)>> {
+        let infos = n2_transport::enumerate().context("enumerating HID devices")?;
+        let mut out: Vec<(HidDeviceInfo, String)> = Vec::new();
+        for i in infos {
+            if !is_razer_control_pipe(&i) || self.knows_pid(i.vid, i.pid) {
+                continue;
+            }
+            if out.iter().any(|(j, _)| j.pid == i.pid) {
+                continue;
+            }
+            let name = if i.product.is_empty() {
+                format!("Razer device {:04x}", i.pid)
+            } else {
+                i.product.clone()
+            };
+            out.push((i, name));
+        }
+        Ok(out)
+    }
+
+    /// Connected devices (optionally only `pid`) whose definition satisfies `need`.
+    pub fn candidates(&self, pid: Option<u16>, need: Need) -> Result<Vec<Connected<'_>>> {
+        Ok(self
             .connected()?
             .into_iter()
-            .find(|c| c.def.has_command(cmd))
-        {
-            Some(c) => c.open(),
-            None => bail!("no connected device supports '{cmd}'"),
+            .filter(|c| pid.is_none_or(|p| c.info.pid == p) && need.holds(c.def))
+            .collect())
+    }
+
+    /// Resolve exactly one device for a command and open it: THE device-selection rule.
+    ///
+    /// Reads take the first match (best link first). Writes refuse to guess: with several matches
+    /// and no `pid` they stop and list them. Nothing matching is an error that says whether an
+    /// unknown (adoptable) device is there instead.
+    pub fn resolve(&self, pid: Option<u16>, need: Need, intent: Intent) -> Result<Device> {
+        let found = self.candidates(pid, need)?;
+        match found.as_slice() {
+            [] => Err(self.none_found(pid, &need.label())),
+            [one] => one.open(),
+            many if intent == Intent::Write => {
+                let list: Vec<String> = many
+                    .iter()
+                    .map(|c| format!("{} {:04x}", c.def.name, c.info.pid))
+                    .collect();
+                bail!(
+                    "several devices match ({}); pass --pid to choose",
+                    list.join(", ")
+                )
+            }
+            [first, ..] => first.open(),
         }
     }
 
-    /// Open the first connected device that exposes `cap` (the semantic sibling of
-    /// [`Registry::open_with_command`]; some capabilities have more than one wire spelling).
-    pub fn open_with_capability(&self, cap: Capability) -> Result<Device> {
-        match self.connected()?.into_iter().find(|c| c.def.supports(cap)) {
-            Some(c) => c.open(),
-            None => bail!("no connected device supports {}", cap.label()),
+    /// Resolve any one connected recognised device (for `info`), also returning its 1-based
+    /// position and how many devices are connected.
+    pub fn resolve_any(&self, pid: Option<u16>) -> Result<(Device, usize, usize)> {
+        let all = self.connected()?;
+        let total = all.len();
+        if total == 0 {
+            return Err(self.none_found(None, "any command"));
+        }
+        let idx = match pid {
+            Some(p) => match all.iter().position(|c| c.info.pid == p) {
+                Some(i) => i,
+                None => bail!("no connected device has pid {p:04x} (see `neuron2 list`)"),
+            },
+            None => 0,
+        };
+        Ok((all[idx].open()?, idx + 1, total))
+    }
+
+    fn none_found(&self, pid: Option<u16>, what: &str) -> anyhow::Error {
+        if let Ok(u) = self.unknown()
+            && let Some((i, name)) = u.iter().find(|(i, _)| pid.is_none_or(|p| i.pid == p))
+        {
+            return anyhow!("{name} (pid {:04x}) is not known yet", i.pid);
+        }
+        match pid {
+            Some(p) => anyhow!("no connected device with pid {p:04x} supports {what}"),
+            None => anyhow!("no recognized Razer device connected that supports {what}"),
+        }
+    }
+}
+
+/// What a command needs from a device.
+#[derive(Clone, Copy)]
+pub enum Need {
+    /// The definition supports this capability.
+    Cap(Capability),
+    /// The definition supports at least one of these capabilities.
+    AnyOf(&'static [Capability]),
+}
+
+impl Need {
+    /// Does `def` satisfy it?
+    #[must_use]
+    pub fn holds(self, def: &DeviceDef) -> bool {
+        match self {
+            Need::Cap(c) => def.supports(c),
+            Need::AnyOf(cs) => cs.iter().any(|c| def.supports(*c)),
         }
     }
 
-    /// Open a specific physical unit (by [`HidDeviceInfo::instance`]) of a pid. A missing unit is
-    /// an error: an operation must never move to another same-pid device after a reconnect.
-    pub fn open_unit(&self, pid: u16, unit: &str) -> Result<Device> {
-        match self
-            .connected()?
-            .into_iter()
-            .find(|c| c.info.pid == pid && c.info.instance() == unit)
-        {
-            Some(c) => c.open(),
-            None => bail!("physical unit '{unit}' (pid {pid:#06x}) is no longer connected"),
+    /// The capability label(s), for "no device supports ..." messages.
+    #[must_use]
+    pub fn label(self) -> Cow<'static, str> {
+        match self {
+            Need::Cap(c) => Cow::Borrowed(c.label()),
+            Need::AnyOf(cs) => Cow::Owned(
+                cs.iter()
+                    .map(|c| c.label())
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            ),
         }
     }
+}
+
+/// Whether a command reads or writes; a write refuses to guess between several devices.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Intent {
+    Read,
+    Write,
 }
 
 #[cfg(test)]
@@ -577,17 +670,56 @@ mod tests {
         // One unit per pid, so the dead dongle pipe collapses into the cable; the unknown pid is
         // not ours; order is the enumeration order with the wired link in the dongle's slot.
         assert_eq!(summary, vec![(0xA7, Some("wired")), (0x221, Some("wired"))]);
-        assert!(reg.open_with_capability(Capability::SetDpi).is_ok());
-        assert!(reg.open_with_command("set_polling").is_ok());
+        let unknown: Vec<(u16, String)> = reg
+            .unknown()
+            .unwrap()
+            .into_iter()
+            .map(|(i, n)| (i.pid, n))
+            .collect();
+        assert_eq!(unknown, vec![(0x7777, "Unknown".to_string())]);
+        let d = reg
+            .resolve(None, Need::Cap(Capability::SetDpi), Intent::Write)
+            .unwrap();
+        assert_eq!(d.pid, 0xA7);
+        let k = reg
+            .resolve(None, Need::Cap(Capability::Lighting), Intent::Read)
+            .unwrap();
+        assert_eq!(k.pid, 0xA7, "a read takes the first match");
         assert!(
-            reg.open_with_command("no_such_command")
+            reg.resolve(None, Need::Cap(Capability::Lighting), Intent::Write)
                 .unwrap_err()
                 .to_string()
-                .contains("no connected")
+                .contains("several devices match"),
+            "a write refuses to guess"
         );
-        let unit = found[0].info.instance();
-        assert!(reg.open_unit(0xA7, &unit).is_ok());
-        assert!(reg.open_unit(0xA7, "other-unit").is_err());
+        let k = reg
+            .resolve(Some(0x221), Need::Cap(Capability::Lighting), Intent::Write)
+            .unwrap();
+        assert_eq!(k.pid, 0x221);
+        assert!(
+            reg.resolve(Some(0x221), Need::Cap(Capability::SetDpi), Intent::Read)
+                .unwrap_err()
+                .to_string()
+                .contains("no connected device with pid 0221 supports DPI (set)")
+        );
+        let (any, pos, total) = reg.resolve_any(Some(0x221)).unwrap();
+        assert_eq!((any.pid, pos, total), (0x221, 2, 2));
+        assert!(reg.resolve_any(Some(0x99)).is_err());
+    }
+
+    #[test]
+    fn an_unknown_device_is_named_when_nothing_matches() {
+        let _l = n2_testkit::lock();
+        let _g = n2_testkit::bus(&[Arc::new(MockDevice::razer(0x1234, "Mystery Mouse"))]);
+        let e = Registry::builtin()
+            .unwrap()
+            .resolve(None, Need::Cap(Capability::Dpi), Intent::Read)
+            .unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("Mystery Mouse (pid 1234) is not known yet"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -595,11 +727,14 @@ mod tests {
         let _l = n2_testkit::lock();
         let _g = n2_transport::deny_hardware();
         assert!(Registry::builtin().unwrap().connected().unwrap().is_empty());
+        let e = Registry::builtin()
+            .unwrap()
+            .resolve(None, Need::Cap(Capability::Dpi), Intent::Read)
+            .unwrap_err();
         assert!(
-            Registry::builtin()
-                .unwrap()
-                .open_with_capability(Capability::Dpi)
-                .is_err()
+            e.to_string()
+                .contains("no recognized Razer device connected that supports DPI (read)"),
+            "{e}"
         );
     }
 }

@@ -3,7 +3,6 @@
 
 use super::{Ctx, device};
 use crate::out::{Out, pid_hex};
-use crate::session;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -37,7 +36,7 @@ pub fn run(ctx: &Ctx<'_>, adopt: bool) -> Result<Out> {
     ));
 
     let mut devices = Vec::new();
-    let found = session::connected(ctx.reg)?;
+    let found = ctx.reg.connected()?;
     if found.is_empty() {
         lines.push("no recognized Razer devices connected".to_string());
     }
@@ -64,7 +63,7 @@ pub fn run(ctx: &Ctx<'_>, adopt: bool) -> Result<Out> {
         devices.push(json!({ "name": c.def.name, "pid": pid_hex(c.info.pid), "mode": c.mode_name(), "openable": err.is_none(), "error": err }));
     }
 
-    let unknown = session::unknown(ctx.reg)?;
+    let unknown = ctx.reg.unknown()?;
     let unknown_json: Vec<Value> = unknown
         .iter()
         .map(|(i, n)| json!({ "name": n, "pid": pid_hex(i.pid) }))

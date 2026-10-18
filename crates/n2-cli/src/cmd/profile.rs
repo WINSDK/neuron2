@@ -4,11 +4,11 @@
 use super::Ctx;
 use crate::cli::ProfileCmd;
 use crate::out::{Out, add_line, pid_hex};
-use crate::session::{self, Intent, Need};
 use crate::tips::nearest;
 use anyhow::{Context, Result, bail};
 use n2_data::{Capability, Store};
 use n2_device::Device;
+use n2_device::{Intent, Need};
 use n2_profile::{
     ApplyOptions, Profile, ProfileEntry, ProfileStore, active, backup::Backup, backup::now_unix,
     migrate, name_conflict, set_active,
@@ -109,7 +109,7 @@ fn show(name: &str) -> Result<Out> {
 const ANY: &[Capability] = &Capability::ALL;
 
 fn one_device(ctx: &Ctx<'_>) -> Result<Device> {
-    session::resolve(ctx.reg, ctx.pid, Need::AnyOf(ANY), Intent::Write)
+    ctx.reg.resolve(ctx.pid, Need::AnyOf(ANY), Intent::Write)
 }
 
 fn apply(
@@ -261,7 +261,7 @@ fn diff(ctx: &Ctx<'_>, a: &str, b: Option<&str>) -> Result<Out> {
 
 fn backup(ctx: &Ctx<'_>) -> Result<Out> {
     let dir = n2_fs::paths::backups_dir();
-    let all = session::candidates(ctx.reg, ctx.pid, Need::AnyOf(ANY))?;
+    let all = ctx.reg.candidates(ctx.pid, Need::AnyOf(ANY))?;
     if all.is_empty() {
         bail!("no recognized Razer device connected that supports anything to back up");
     }

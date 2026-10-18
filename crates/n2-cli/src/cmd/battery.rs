@@ -3,18 +3,15 @@
 use super::Ctx;
 use crate::out::Out;
 use crate::reading;
-use crate::session::{self, Intent, Need};
 use anyhow::Result;
 use n2_data::Capability;
+use n2_device::{Intent, Need};
 use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>) -> Result<Out> {
-    let d = session::resolve(
-        ctx.reg,
-        ctx.pid,
-        Need::Cap(Capability::Battery),
-        Intent::Read,
-    )?;
+    let d = ctx
+        .reg
+        .resolve(ctx.pid, Need::Cap(Capability::Battery), Intent::Read)?;
     let (pct, charging) = reading::battery(&d)?;
     Ok(render(pct, charging))
 }

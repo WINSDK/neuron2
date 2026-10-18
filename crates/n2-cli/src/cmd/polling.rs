@@ -3,11 +3,11 @@
 use super::{Ctx, verdict};
 use crate::out::Out;
 use crate::reading;
-use crate::session::{self, Intent, Need};
 use anyhow::{Result, bail};
 use n2_data::{Capability, DeviceDef};
 use n2_device::WriteGate;
 use n2_device::writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
+use n2_device::{Intent, Need};
 use serde_json::json;
 
 /// The rates this device's definition lets us write.
@@ -38,8 +38,7 @@ pub fn validate(def: &DeviceDef, hz: u32) -> Result<()> {
 
 pub fn run(ctx: &Ctx<'_>, hz: Option<u32>) -> Result<Out> {
     let Some(want) = hz else {
-        let d = session::resolve(
-            ctx.reg,
+        let d = ctx.reg.resolve(
             ctx.pid,
             Need::AnyOf(&[Capability::Polling, Capability::Polling2]),
             Intent::Read,
@@ -47,8 +46,7 @@ pub fn run(ctx: &Ctx<'_>, hz: Option<u32>) -> Result<Out> {
         let hz = reading::polling(&d)?;
         return Ok(Out::new(json!({ "hz": hz }), format!("polling: {hz} Hz")));
     };
-    let d = session::resolve(
-        ctx.reg,
+    let d = ctx.reg.resolve(
         ctx.pid,
         Need::AnyOf(&[Capability::SetPolling, Capability::SetPolling2]),
         Intent::Write,
