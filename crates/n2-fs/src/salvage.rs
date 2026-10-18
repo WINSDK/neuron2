@@ -153,7 +153,9 @@ pub fn salvage_map<T: DeserializeOwned>(
                 out.insert(name.clone(), t);
             }
             Err(e) => {
-                eprintln!("neuron2: {file}: `{key}.{name}` is malformed ({e}); dropping that entry");
+                eprintln!(
+                    "neuron2: {file}: `{key}.{name}` is malformed ({e}); dropping that entry"
+                );
             }
         }
     }

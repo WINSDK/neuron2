@@ -9,8 +9,8 @@ use crate::spec::parse_colour;
 use crate::tips::nearest;
 use anyhow::{Result, bail};
 use n2_data::{Capability, Rgb};
+use n2_device::WriteGate;
 use n2_lighting::{KeyLayout, Look, store};
-use n2_writes::WriteGate;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 

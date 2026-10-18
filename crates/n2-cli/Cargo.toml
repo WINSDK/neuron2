@@ -22,7 +22,6 @@ n2-data.workspace = true
 n2-wire.workspace = true
 n2-transport.workspace = true
 n2-device.workspace = true
-n2-writes.workspace = true
 n2-lighting.workspace = true
 n2-bindings.workspace = true
 n2-profile.workspace = true

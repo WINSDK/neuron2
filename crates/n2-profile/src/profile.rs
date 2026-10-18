@@ -1,7 +1,9 @@
 use n2_bindings::BindingSet;
 use n2_data::{Capability, DeviceDef};
+use n2_device::writes::payload::{
+    DPI_MAX, DPI_MIN, HIRES_POLLING_HZ as POLLING_RATES, MAX_DPI_STAGES,
+};
 use n2_lighting::Look;
-use n2_writes::payload::{DPI_MAX, DPI_MIN, HIRES_POLLING_HZ as POLLING_RATES, MAX_DPI_STAGES};
 use serde::{Deserialize, Serialize};
 
 /// A saved bundle of settings. Every field is optional: a profile only touches what it sets.

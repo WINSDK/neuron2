@@ -6,7 +6,7 @@ use crate::reading;
 use crate::session::{self, Intent, Need};
 use anyhow::Result;
 use n2_data::Capability;
-use n2_writes::WriteGate;
+use n2_device::WriteGate;
 use serde_json::json;
 
 /// The device stores brightness in 0..=255, so a read-back can differ by a rounding step.

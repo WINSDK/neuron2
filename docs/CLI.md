@@ -21,7 +21,7 @@ was not understood.
 
 ## Writes: what "verified" means
 
-Every write goes through `n2_writes::WriteGate`: take custody (device mode), write the volatile plane,
+Every write goes through `n2_device::WriteGate`: take custody (device mode), write the volatile plane,
 read it back and compare, then (unless `--volatile`) write the onboard plane and compare again. The
 commands report the value they read back, never the value they were asked for:
 

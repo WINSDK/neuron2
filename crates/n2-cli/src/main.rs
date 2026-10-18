@@ -23,7 +23,7 @@ use std::process::ExitCode;
 
 /// Parse, load the registry, run one command. Everything a command wants to say is in the `Out`.
 fn execute(cli: cli::Cli) -> anyhow::Result<out::Out> {
-    n2_writes::set_writes_paused(cli.safe);
+    n2_device::set_writes_paused(cli.safe);
     let (reg, warnings) = Registry::load_with_warnings()?;
     for w in &warnings {
         eprintln!("warning: {w}");

@@ -3,7 +3,7 @@
 use crate::spec::{self, Topic};
 use clap::{Args, Parser, Subcommand};
 use n2_bindings::Button;
-use n2_writes::payload::{DPI_MAX, DPI_MIN, MAX_DPI_STAGES};
+use n2_device::writes::payload::{DPI_MAX, DPI_MIN, MAX_DPI_STAGES};
 
 /// The DPI range the writer accepts, as a clap range.
 fn dpi_range() -> std::ops::RangeInclusive<i64> {
@@ -335,7 +335,10 @@ mod tests {
         assert_eq!((values, active, volatile), (vec![400, 800, 1600], 2, false));
         assert!(parse(&["dpi", "50"]).is_err(), "below the floor");
         assert!(parse(&["dpi", "45001"]).is_err(), "above the ceiling");
-        assert!(parse(&["dpi", "40000"]).is_ok(), "the writer's range, not a narrower one");
+        assert!(
+            parse(&["dpi", "40000"]).is_ok(),
+            "the writer's range, not a narrower one"
+        );
         assert!(
             parse(&["dpi", "stages", "100", "200", "300", "400", "500", "600"]).is_err(),
             "at most 5 stages"

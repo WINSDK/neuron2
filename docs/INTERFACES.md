@@ -1,9 +1,9 @@
 # neuron2 frozen interfaces
 
-12 crates, dependencies strictly downward:
+11 crates, dependencies strictly downward:
 
 ```
-n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device -> n2-writes
+n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes)
                                                       -> n2-lighting, n2-bindings -> n2-profile -> n2-cli
 n2-testkit (dev-dependency only; depends on n2-wire, n2-transport[mock])
 ```
@@ -116,7 +116,7 @@ Typical test: `let _l = n2_testkit::lock(); let dev = Arc::new(MockDevice::razer
 The phantom's reply is a valid framed `razer_report` echoing tx/class/id/size, status 2 (or the scripted status);
 unknown opcodes answer status 5 (unsupported).
 
-## n2-device / n2-writes / n2-lighting (implemented, Stream B)
+## n2-device (incl. `writes`) / n2-lighting (implemented, Stream B)
 
 ### n2-device
 
@@ -144,15 +144,15 @@ impl Device {
     fn exec(&CommandSpec) / exec_dynamic(class,id,size,&args) / exec_dynamic_tx(tx,..) / run(name) / run_args(name,&args)
         -> Result<[u8; 80]>;          // READS ONLY: a setter opcode (id high bit clear) is refused with an error
     fn knows_setter(class, id) -> bool;
-    fn exec_setter(&SetterCall<'_>) -> Result<[u8; 80]>;   // SetterCall { tx, class, id, size, args: &[u8] } is a borrowed view;   // WriteGate ONLY (a test in n2-writes scans the workspace); admits ledger
-                                                       // setters + the def's [lighting] commands, nothing else
+    pub(crate) fn exec_setter(&SetterCall<'_>) -> Result<[u8; 80]>;   // crate-private: only `writes::WriteGate` calls it; admits
+                                                       // ledger setters + the def's [lighting] commands, nothing else
 }
 pub struct PollPolicy { interval, polls, rearm_every }  // DEFAULT = 10 ms x 60, re-arm every 12th; PROBE; fine(polls)
 pub mod read {   // typed getters, all `fn f(&Device) -> Result<..>`
     firmware, serial, battery_percent, charging, device_mode, dpi, dpi_in(dev, Store), dpi_stages(dev, Store) -> DpiTable{active, stages},
     polling_hz, polling_hz_hires -> Option<u32>, brightness_percent, storage -> Storage, button_table -> Vec<u8>,
     button_function(dev, profile, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
-    consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // re-exported by n2_writes
+    consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // also at the crate root
 }
 pub mod discover { classify, class_hint, fingerprint(_with), discover(_with), probe_read, DeviceFp }      // read-only sweep
 pub mod synth {  // autoprobe: synthesize a DeviceDef from an unknown Razer pipe
@@ -164,12 +164,15 @@ pub mod synth {  // autoprobe: synthesize a DeviceDef from an unknown Razer pipe
 Built-in defs ship in `crates/n2-device/devices/*.toml` (scroll-stage, game-mode and side-plate-bind sections stripped as out
 of scope). `validate_def` rejects non-Razer vendors, non-91-byte control pipes, no pids, and commands that cannot fit a report.
 
-### n2-writes
+### n2-device::writes (was the n2-writes crate; merged by REFACTOR_PLAN S1)
+
+The setter path is crate-private, so "only the gate issues setters" is a compiler rule (pinned by
+`compile_fail` doctests in `writes/mod.rs`), not a source scan. `WriteGate`, `set_writes_paused`
+and `writes_paused` are re-exported at the crate root.
 
 ```rust
 pub fn set_writes_paused(bool); pub fn writes_paused() -> bool;         // process-wide --safe kill switch, re-checked on EVERY write
-pub use n2_device::ButtonRecord;                                         // ButtonRecord(pub [u8; 7]) = [category, len, data x5]
-pub struct WriteGate<'a>;  // not Send (Cell memo), borrows the Device
+pub struct WriteGate<'a>;  // not Send (Cell memo), borrows the Device; Drop releases driver custody it took (C2)
 impl WriteGate {
     fn new(&Device) -> Result<Self>;  fn device(&self) -> &Device;       // new() touches no hardware
     fn set_dpi(x, y, Store) -> Result<()>;                               // 100..=45000 per axis
@@ -181,7 +184,8 @@ impl WriteGate {
     fn write_frame(&[Rgb]) -> Result<()>;                                // row-major rows*cols custom frame + display + verify (volatile)
     fn set_device_mode(u8) -> Result<()>; fn release_custody() -> Result<()>;   // verified device-mode switch (0x00 / 0x03)
 }
-pub mod payload   { check_dpi, dpi_args, build_dpi_stages_payload, active_index, polling_divisor, polling2_code, brightness_level, DPI_MIN/MAX }
+pub mod payload   { check_dpi, dpi_args, build_dpi_stages_payload, active_index, polling_divisor, polling2_code, brightness_level,
+                    DPI_MIN/MAX, MAX_DPI_STAGES, LEGACY_POLLING_HZ, HIRES_POLLING_HZ }   // the one home of every range limit (C3)
 pub mod lightwire { LightReport, static_report, custom_display_report, row_report, frame_reports }   // pure builders
 ```
 Order of every write: not paused -> custody (device mode per `def.custody`, verified, memoized per gate) -> VOLATILE plane ->
@@ -205,8 +209,7 @@ pub mod store { valid_name, path_for, save(&Look) -> PathBuf, load(name), list()
 
 ## Signature stubs (Phase 0; owners replace the bodies, keep the signatures or tell the coordinator)
 
-- **n2-device** (B, implemented): see "n2-device / n2-writes / n2-lighting (implemented)" above.
-- **n2-writes** (B, implemented): see above.
+- **n2-device** (B, implemented): see "n2-device (incl. `writes`) / n2-lighting (implemented)" above.
 - **n2-lighting** (B, implemented): see above.
 - **n2-bindings** (C): `Button(u8)`, `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse{button}, Dpi{step}}`,
   `BindingSet { binds: BTreeMap<Button, Output> }`. WARNING for C: `toml` rejects non-string map keys, so a

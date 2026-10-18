@@ -86,7 +86,6 @@ dependencies = [
  "n2-device",
  "n2-fs",
  "n2-testkit",
- "n2-writes",
  "serde",
  "toml",
 ]
@@ -106,7 +105,6 @@ dependencies = [
  "n2-testkit",
  "n2-transport",
  "n2-wire",
- "n2-writes",
  "serde",
  "serde_json",
  "toml",
@@ -152,7 +150,6 @@ dependencies = [
  "n2-device",
  "n2-fs",
  "n2-testkit",
- "n2-writes",
  "serde",
  "toml",
 ]
@@ -168,7 +165,6 @@ dependencies = [
  "n2-fs",
  "n2-lighting",
  "n2-testkit",
- "n2-writes",
  "serde",
  "toml",
 ]
@@ -197,17 +193,6 @@ name = "n2-wire"
 version = "0.1.0"
 dependencies = [
  "anyhow",
-]
-
-[[package]]
-name = "n2-writes"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "n2-data",
- "n2-device",
- "n2-testkit",
- "n2-wire",
 ]
 
 [[package]]

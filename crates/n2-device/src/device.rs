@@ -1,8 +1,9 @@
 //! [`Device`]: one open control pipe plus the definition that describes it.
 //!
 //! Reads are free ([`Device::exec_dynamic`], [`Device::run`]). Setter opcodes (id high bit clear)
-//! are REFUSED by every read entry point and can only be issued through [`Device::exec_setter`],
-//! which `n2_writes::WriteGate` alone calls; a source scan in `n2-writes` pins that. Even then only
+//! are REFUSED by every read entry point and can only be issued through `Device::exec_setter`,
+//! which is `pub(crate)`: outside this crate the only way to a setter is [`crate::WriteGate`], a
+//! compiler-enforced rule. Inside the crate only the `writes` module calls it. Even then only
 //! opcodes the project knows (the protocol ledger, or the definition's own `[lighting]` commands)
 //! are admitted, so a typo'd or hostile definition cannot make the device execute an unknown setter.
 
@@ -14,13 +15,13 @@ use n2_wire::{ARGS_LEN, ledger};
 
 /// A setter command the gate wants sent: explicit transaction id (`None` = the definition default),
 /// opcode, data size and argument bytes. A borrowed view: built only to be read by
-/// [`Device::exec_setter`].
-pub struct SetterCall<'a> {
-    pub tx: Option<u8>,
-    pub class: u8,
-    pub id: u8,
-    pub size: u8,
-    pub args: &'a [u8],
+/// `Device::exec_setter`. Crate-private, like the setter path itself.
+pub(crate) struct SetterCall<'a> {
+    pub(crate) tx: Option<u8>,
+    pub(crate) class: u8,
+    pub(crate) id: u8,
+    pub(crate) size: u8,
+    pub(crate) args: &'a [u8],
 }
 
 /// An open device: its definition, the PID it answered on, and a feature-report transport.
@@ -96,7 +97,7 @@ impl Device {
     }
 
     /// Run an ad-hoc `(class, id, size, args)` READ with the definition's transaction id. Setter
-    /// opcodes are refused here: writes go through `n2_writes::WriteGate`.
+    /// opcodes are refused here: writes go through [`crate::WriteGate`].
     pub fn exec_dynamic(&self, class: u8, id: u8, size: u8, args: &[u8]) -> Result<[u8; ARGS_LEN]> {
         self.exec_dynamic_tx(self.def.transaction_id, class, id, size, args)
     }
@@ -167,10 +168,10 @@ impl Device {
         })
     }
 
-    /// Send a SETTER. This is the single place a setter opcode reaches the wire, and it is meant to
-    /// be called by `n2_writes::WriteGate` ONLY (do not call it from anywhere else). Refuses
-    /// anything that is not a known setter.
-    pub fn exec_setter(&self, call: &SetterCall<'_>) -> Result<[u8; ARGS_LEN]> {
+    /// Send a SETTER. This is the single place a setter opcode reaches the wire. Crate-private so
+    /// that only [`crate::WriteGate`] (the `writes` module) can reach it. Refuses anything that is
+    /// not a known setter.
+    pub(crate) fn exec_setter(&self, call: &SetterCall<'_>) -> Result<[u8; ARGS_LEN]> {
         if !self.knows_setter(call.class, call.id) {
             bail!(
                 "setter {:#04x}/{:#04x} is not a known writable opcode; refusing to send it",

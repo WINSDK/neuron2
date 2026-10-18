@@ -6,8 +6,8 @@ use crate::reading;
 use crate::session::{self, Intent, Need};
 use anyhow::{Result, bail};
 use n2_data::{Capability, DeviceDef};
-use n2_writes::WriteGate;
-use n2_writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
+use n2_device::WriteGate;
+use n2_device::writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
 use serde_json::json;
 
 /// The rates this device's definition lets us write.

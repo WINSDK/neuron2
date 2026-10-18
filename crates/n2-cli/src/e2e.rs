@@ -13,7 +13,7 @@ use std::sync::Arc;
 struct Unpause;
 impl Drop for Unpause {
     fn drop(&mut self) {
-        n2_writes::set_writes_paused(false);
+        n2_device::set_writes_paused(false);
     }
 }
 
@@ -193,7 +193,7 @@ fn brightness_set_verifies_within_a_rounding_step() {
 #[test]
 fn safe_mode_refuses_every_write_and_touches_nothing() {
     let r = Rig::new();
-    n2_writes::set_writes_paused(true);
+    n2_device::set_writes_paused(true);
     for args in [
         &["dpi", "1600"][..],
         &["dpi", "stages", "400", "800"],

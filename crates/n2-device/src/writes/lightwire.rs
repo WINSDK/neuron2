@@ -3,8 +3,8 @@
 //! and effect ids come from the device's `[lighting]` block. Nothing here talks to a device; the
 //! gate sends what these build.
 
+use crate::device::SetterCall;
 use n2_data::{LightingDef, LightingProtocol, Rgb};
-use n2_device::SetterCall;
 use n2_wire::ARGS_LEN;
 
 /// Lighting classes a lighting report may address: legacy (0x03) and matrix (0x0F).
@@ -33,7 +33,7 @@ impl LightReport {
 
     /// The setter call the gate sends.
     #[must_use]
-    pub fn to_call(&self) -> SetterCall<'_> {
+    pub(crate) fn to_call(&self) -> SetterCall<'_> {
         SetterCall {
             tx: self.tx,
             class: self.class,
@@ -154,7 +154,7 @@ pub fn frame_reports(l: &LightingDef, frame: &[Rgb]) -> Vec<LightReport> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use n2_device::builtin_def;
+    use crate::builtin_def;
 
     fn naga() -> LightingDef {
         builtin_def("naga").unwrap().lighting.unwrap()

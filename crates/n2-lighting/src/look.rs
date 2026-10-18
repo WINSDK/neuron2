@@ -3,8 +3,7 @@
 use crate::layout::KeyLayout;
 use anyhow::{Context, Result, bail, ensure};
 use n2_data::{LightingDef, LightingProtocol, Rgb, Store};
-use n2_device::Device;
-use n2_writes::WriteGate;
+use n2_device::{Device, WriteGate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

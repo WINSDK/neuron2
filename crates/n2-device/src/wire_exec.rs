@@ -127,7 +127,7 @@ pub(crate) fn read_exec(
     args: &[u8],
 ) -> Result<[u8; ARGS_LEN]> {
     if is_setter(class, id) {
-        bail!("{class:#04x}/{id:#04x} is a setter opcode; setters go through n2_writes::WriteGate");
+        bail!("{class:#04x}/{id:#04x} is a setter opcode; setters go through the WriteGate");
     }
     converse(t, policy, tx, class, id, size, args)
 }

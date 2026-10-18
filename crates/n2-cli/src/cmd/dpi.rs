@@ -7,8 +7,8 @@ use crate::reading;
 use crate::session::{self, Intent, Need};
 use anyhow::{Result, bail};
 use n2_data::{Capability, DpiStage, Store};
-use n2_writes::WriteGate;
-use n2_writes::payload::MAX_DPI_STAGES as MAX_STAGES;
+use n2_device::WriteGate;
+use n2_device::writes::payload::MAX_DPI_STAGES as MAX_STAGES;
 use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>, args: DpiArgs) -> Result<Out> {

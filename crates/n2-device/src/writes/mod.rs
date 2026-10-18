@@ -1,25 +1,39 @@
 //! [`WriteGate`]: the SINGLE entry point for hardware writes.
 //!
 //! Every write is: not paused -> custody (device mode) -> VOLATILE first -> read-back verify ->
-//! optional persist (itself verified). No other crate may issue a setter opcode: `n2-device` refuses
-//! setters on every read path and only `Device::exec_setter` (called from here and nowhere else;
-//! a test pins that by scanning the workspace sources) sends one, and even it admits only opcodes the
-//! protocol ledger or the device's own `[lighting]` block names.
+//! optional persist (itself verified). No other crate can issue a setter opcode: every read path
+//! refuses setters, and the one setter path (`Device::exec_setter`) is crate-private and called
+//! only from this module, so outside `n2-device` the gate is the only way to the wire (a compiler
+//! guarantee, not a convention). Even `exec_setter` admits only opcodes the protocol ledger or the
+//! device's own `[lighting]` block names.
+//!
+//! The rule is pinned by the compiler: another crate can name the read path but not the setter
+//! path.
+//!
+//! ```
+//! let _read = n2_device::Device::exec_dynamic;
+//! ```
+//!
+//! ```compile_fail
+//! let _setter = n2_device::Device::exec_setter; // private method
+//! ```
+//!
+//! ```compile_fail
+//! use n2_device::device::SetterCall; // private struct
+//! ```
 //!
 //! The gate also distrusts the device definition: a definition names a setter command only to say the
 //! device HAS it; the opcode that goes on the wire must equal the ledger's, so a typo'd or hostile
 //! definition cannot redirect `set_dpi` at some other command. Unknown commands stay gated.
 
-#![forbid(unsafe_code)]
-
 pub mod lightwire;
 pub mod payload;
 
+use crate::device::SetterCall;
+use crate::{ButtonRecord, Device, read};
 use anyhow::{Context, Result, bail, ensure};
 use lightwire::LightReport;
 use n2_data::{Capability, CommandSpec, DpiStage, LightingProtocol, Rgb, Store};
-pub use n2_device::ButtonRecord;
-use n2_device::{Device, SetterCall, read};
 use n2_wire::ledger::{self, Op};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -146,8 +160,7 @@ impl<'a> WriteGate<'a> {
             n2_data::Custody::Driver if prior != Some(ledger::MODE_DRIVER) => {
                 self.write_mode(ledger::MODE_DRIVER)?;
                 // An unreadable prior mode is taken to be the firmware default.
-                self.restore
-                    .set(Some(prior.unwrap_or(ledger::MODE_NORMAL)));
+                self.restore.set(Some(prior.unwrap_or(ledger::MODE_NORMAL)));
             }
             n2_data::Custody::Firmware if prior == Some(ledger::MODE_DRIVER) => {
                 self.write_mode(ledger::MODE_NORMAL)?;

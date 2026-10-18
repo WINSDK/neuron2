@@ -4,7 +4,7 @@
 //! - [`Profile`]: the data, with range/device validation, summary and field-level [`Profile::diff`].
 //! - [`ProfileStore`] / [`Loaded`]: save, load, list, delete under the run root; loading old neuron
 //!   profiles drops what neuron2 does not do and reports each drop as a warning (see [`migrate`]).
-//! - [`Profile::apply`]: validate, then write through `n2_writes::WriteGate`; returns an
+//! - [`Profile::apply`]: validate, then write through `n2_device::WriteGate`; returns an
 //!   [`ApplyReport`] of what landed and what was skipped and why.
 //! - [`backup`]: snapshot of the device's button table before bindings are rewritten.
 

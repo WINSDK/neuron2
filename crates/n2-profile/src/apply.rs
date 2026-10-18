@@ -2,8 +2,7 @@ use crate::Profile;
 use crate::backup::{Backup, now_unix};
 use anyhow::{Result, bail};
 use n2_data::{DeviceDef, DpiStage, Store};
-use n2_device::Device;
-use n2_writes::WriteGate;
+use n2_device::{Device, WriteGate};
 use std::fmt;
 use std::path::PathBuf;
 

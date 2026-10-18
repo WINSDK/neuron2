@@ -8,8 +8,7 @@
 
 use crate::{Button, DpiStep, MouseButton, Output};
 use anyhow::Result;
-use n2_device::Device;
-use n2_writes::ButtonRecord;
+use n2_device::{ButtonRecord, Device};
 
 pub const CATEGORY_OFF: u8 = 0x00;
 pub const CATEGORY_MOUSE: u8 = 0x01;

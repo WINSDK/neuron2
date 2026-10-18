@@ -6,8 +6,8 @@ use crate::record::{encode, read_record, stock};
 use crate::{BindingSet, Button, DpiStep, MouseButton, Output};
 use n2_data::Store;
 use n2_device::{Device, PollPolicy, builtin_def};
+use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
-use n2_writes::{WriteGate, set_writes_paused};
 use std::sync::Arc;
 use std::time::Duration;
 

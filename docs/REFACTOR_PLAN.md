@@ -112,3 +112,9 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   claims stage reads.
 - C6: done. `verify_lit` picks exact (matrix) or coarse (legacy) verification from
   `LightingDef::protocol`; a test pins a matrix def with a non-0x0F `lighting_state` getter.
+- S1: done. The n2-writes crate is gone (no thin re-export crate kept): it is `n2_device::writes`
+  (`mod.rs` = the gate, `payload`, `lightwire`, `gate_tests`), with `WriteGate`,
+  `set_writes_paused`, `writes_paused` re-exported at the n2-device root. `Device::exec_setter`,
+  `SetterCall` and `LightReport::to_call` are `pub(crate)`; the workspace source-scan test
+  `only_the_gate_calls_exec_setter` was deleted and replaced by `compile_fail` doctests that pin
+  the visibility rule. The `pub use n2_device::ButtonRecord` hack went with the crate.

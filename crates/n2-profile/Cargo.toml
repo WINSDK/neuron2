@@ -16,7 +16,6 @@ anyhow.workspace = true
 n2-data.workspace = true
 n2-fs.workspace = true
 n2-device.workspace = true
-n2-writes.workspace = true
 n2-lighting.workspace = true
 n2-bindings.workspace = true
 serde.workspace = true

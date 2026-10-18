@@ -1,11 +1,11 @@
 //! Pure payload builders for the setters the gate issues. No I/O: every byte layout is testable
 //! without a device.
 
+use crate::read::{DPI_STAGE_STRIDE, DPI_STAGES_SIZE};
 use anyhow::{Result, bail};
 use n2_data::{DpiStage, Store};
-use n2_device::read::{DPI_STAGE_STRIDE, DPI_STAGES_SIZE};
 
-pub use n2_device::read::MAX_DPI_STAGES;
+pub use crate::read::MAX_DPI_STAGES;
 
 /// Lowest DPI the gate will write (Razer sensors do not go below 100).
 pub const DPI_MIN: u16 = 100;
@@ -206,13 +206,21 @@ mod tests {
         assert_eq!(polling2_code(3000), None);
         // The tier lists are exactly the rates the encoders accept.
         for hz in (0..=9000).step_by(125) {
-            assert_eq!(polling_divisor(hz).is_some(), LEGACY_POLLING_HZ.contains(&hz), "{hz}");
-            assert_eq!(polling2_code(hz).is_some(), HIRES_POLLING_HZ.contains(&hz), "{hz}");
+            assert_eq!(
+                polling_divisor(hz).is_some(),
+                LEGACY_POLLING_HZ.contains(&hz),
+                "{hz}"
+            );
+            assert_eq!(
+                polling2_code(hz).is_some(),
+                HIRES_POLLING_HZ.contains(&hz),
+                "{hz}"
+            );
         }
         // The write codes invert through the read decoder.
         for hz in [8000, 4000, 2000, 1000, 500, 250, 125] {
             assert_eq!(
-                n2_device::read::polling2_code_to_hz(polling2_code(hz).unwrap()),
+                crate::read::polling2_code_to_hz(polling2_code(hz).unwrap()),
                 hz
             );
         }

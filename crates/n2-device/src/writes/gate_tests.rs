@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
-use n2_device::{PollPolicy, builtin_def};
+use crate::{PollPolicy, builtin_def};
 use n2_testkit::MockDevice;
 use std::sync::Arc;
 use std::time::Duration;
@@ -663,7 +663,11 @@ fn a_gate_that_took_driver_custody_releases_it_on_drop() {
         assert_eq!(read::device_mode(&d).unwrap(), ledger::MODE_DRIVER);
     }
     let modes: Vec<u8> = m.args_sent(0, 4).iter().map(|a| a[0]).collect();
-    assert_eq!(modes, vec![3, 0], "driver for the write, firmware again after");
+    assert_eq!(
+        modes,
+        vec![3, 0],
+        "driver for the write, firmware again after"
+    );
     assert_eq!(read::device_mode(&d).unwrap(), ledger::MODE_NORMAL);
 
     // Already in driver mode before the gate: nothing to undo.
@@ -703,52 +707,4 @@ fn a_mode_switch_the_device_does_not_hold_aborts_the_write() {
         "{e}"
     );
     assert!(m.args_sent(4, 5).is_empty(), "no write without custody");
-}
-
-#[test]
-fn only_the_gate_calls_exec_setter() {
-    // Structural guard for "only WriteGate may issue setter opcodes": no crate other than
-    // n2-device (which defines it) and n2-writes (the gate) may call `exec_setter`.
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let mut offenders = Vec::new();
-    let mut scanned = 0;
-    for entry in std::fs::read_dir(&crates).unwrap().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "n2-device" || name == "n2-writes" {
-            continue;
-        }
-        let mut stack = vec![entry.path().join("src")];
-        while let Some(dir) = stack.pop() {
-            let Ok(rd) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for f in rd.flatten() {
-                let p = f.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|e| e == "rs") {
-                    scanned += 1;
-                    let text = std::fs::read_to_string(&p).unwrap_or_default();
-                    let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
-                    if code
-                        .into_iter()
-                        .any(|l| l.contains("exec_setter") || l.contains("SetterCall"))
-                    {
-                        offenders.push(p.display().to_string());
-                    }
-                }
-            }
-        }
-    }
-    assert!(
-        scanned > 5,
-        "the scan must actually see the other crates ({scanned} files)"
-    );
-    assert!(
-        offenders.is_empty(),
-        "setter opcodes issued outside the WriteGate: {offenders:?}"
-    );
 }

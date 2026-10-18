@@ -5,8 +5,7 @@
 use anyhow::{Context, Result, bail};
 use n2_bindings::{ApplyOutcome, Button, read_record};
 use n2_data::Store;
-use n2_device::Device;
-use n2_writes::{ButtonRecord, WriteGate};
+use n2_device::{ButtonRecord, Device, WriteGate};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 

@@ -8,8 +8,7 @@ use crate::spec;
 use anyhow::{Result, bail};
 use n2_bindings::{BindingSet, Button, decode, encode, read_record, record};
 use n2_data::{Capability, DeviceDef, Store};
-use n2_device::Device;
-use n2_writes::{ButtonRecord, WriteGate};
+use n2_device::{ButtonRecord, Device, WriteGate};
 use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
