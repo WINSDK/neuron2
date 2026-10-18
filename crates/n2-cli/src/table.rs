@@ -125,10 +125,83 @@ pub fn width_from(columns: Option<&str>) -> Option<usize> {
         .filter(|&w| w >= 20)
 }
 
-/// The width of this process's terminal, when `COLUMNS` says so.
+/// The width to fit to: `COLUMNS` when sane; else, on a terminal, the console window's width
+/// (Windows) or 100; else `None` (piped output is not wrapped).
+#[must_use]
+pub fn width_for(
+    columns: Option<&str>,
+    is_terminal: bool,
+    console: Option<usize>,
+) -> Option<usize> {
+    width_from(columns).or_else(|| is_terminal.then(|| console.unwrap_or(100)))
+}
+
+/// The width of this process's terminal.
 #[must_use]
 pub fn detect_width() -> Option<usize> {
-    width_from(std::env::var("COLUMNS").ok().as_deref())
+    let is_terminal = std::io::stdout().is_terminal();
+    width_for(
+        std::env::var("COLUMNS").ok().as_deref(),
+        is_terminal,
+        if is_terminal {
+            console_size().map(|(w, _)| w)
+        } else {
+            None
+        },
+    )
+}
+
+#[cfg(windows)]
+fn console_size() -> Option<(usize, usize)> {
+    use windows_sys::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: a read-only query on this process's own stdout handle; the info struct is plain
+    // data that the call fills in, and a failed call is reported as zero.
+    let info = unsafe {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = std::mem::zeroed();
+        if GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &raw mut info) == 0 {
+            return None;
+        }
+        info
+    };
+    let w = i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1;
+    let h = i32::from(info.srWindow.Bottom) - i32::from(info.srWindow.Top) + 1;
+    Some((usize::try_from(w).ok()?, usize::try_from(h).ok()?)).filter(|&(w, h)| w >= 20 && h >= 3)
+}
+
+#[cfg(not(windows))]
+fn console_size() -> Option<(usize, usize)> {
+    None
+}
+
+/// The height to fit to: only on a terminal (a pipe always gets everything), from the console
+/// window or `LINES`; `None` when unknown, which means unlimited.
+#[must_use]
+pub fn height_for(lines: Option<&str>, is_terminal: bool, console: Option<usize>) -> Option<usize> {
+    if !is_terminal {
+        return None;
+    }
+    console.or_else(|| {
+        lines
+            .and_then(|l| l.trim().parse::<usize>().ok())
+            .filter(|&h| h >= 3)
+    })
+}
+
+/// The height of this process's terminal, if it is one and says how tall it is.
+#[must_use]
+pub fn detect_height() -> Option<usize> {
+    let is_terminal = std::io::stdout().is_terminal();
+    height_for(
+        std::env::var("LINES").ok().as_deref(),
+        is_terminal,
+        if is_terminal {
+            console_size().map(|(_, h)| h)
+        } else {
+            None
+        },
+    )
 }
 
 /// Terminal columns a character takes.
@@ -257,16 +330,42 @@ impl Table {
         self.rows.push(row);
     }
 
-    #[cfg(test)]
+    /// The number of body rows.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The title, when there is one.
+    #[must_use]
+    pub fn title_text(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// A copy keeping only the last `keep` rows; the rows before them become one row
+    /// `… N more rows (add: all)`. Title and header stay.
+    #[must_use]
+    pub fn elided(&self, keep: usize) -> Table {
+        let total = self.rows.len();
+        if total <= keep {
+            return self.clone();
+        }
+        let mut t = self.clone();
+        let cut = total - keep;
+        t.rows.drain(..cut);
+        let mut note = vec![String::new(); self.cols.len()];
+        note[0] = format!(
+            "… {cut} more row{} (add: all)",
+            if cut == 1 { "" } else { "s" }
+        );
+        t.rows.insert(0, note);
+        t
     }
 
     #[cfg(test)]
     #[must_use]
-    pub fn title_text(&self) -> Option<&str> {
-        self.title.as_deref()
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
     }
 
     /// Draw the table. `max_width` is the terminal width to fit, or `None` to leave it alone.
@@ -304,13 +403,21 @@ impl Table {
             widths[n - 1] += title_w + 4 - inner(&widths);
         }
         if let Some(max) = max_width {
-            // First squeeze columns down to their header width, then below it.
-            let heads: Vec<usize> = self
-                .cols
-                .iter()
-                .map(|c| text_width(&c.header).max(4))
+            // Squeeze the widest columns first. A column keeps its header and its longest word
+            // intact as long as possible, so words wrap instead of breaking in the middle.
+            let longest_word = |i: usize| {
+                body.iter()
+                    .filter_map(|r| r.get(i))
+                    .flat_map(|c| c.split_whitespace())
+                    .map(display_width)
+                    .max()
+                    .unwrap_or(0)
+            };
+            let heads: Vec<usize> = (0..n)
+                .map(|i| text_width(&self.cols[i].header).max(longest_word(i)).max(4))
                 .collect();
-            for floors in [heads, vec![4; n]] {
+            let words: Vec<usize> = (0..n).map(|i| longest_word(i).max(4)).collect();
+            for floors in [heads, words, vec![4; n]] {
                 while inner(&widths) > max {
                     let Some((i, _)) = widths
                         .iter()
@@ -323,8 +430,12 @@ impl Table {
                     widths[i] -= 1;
                 }
             }
+            if max < STACK_BELOW || inner(&widths) > max {
+                return self.stacked(&g, body, max);
+            }
         }
         let total = inner(&widths) - 2;
+        debug_assert!(total >= 4);
 
         let mut out = Vec::new();
         let rule = |l: char, mid: char, r: char| {
@@ -391,12 +502,12 @@ pub const YES: &str = "\u{2713}";
 pub const NO: &str = "\u{2013}";
 
 fn fold_ascii(s: &str) -> String {
-    s.replace(YES, "yes").replace(NO, "-")
+    s.replace(YES, "yes").replace(NO, "-").replace('…', "...")
 }
 
 impl Table {
     fn needs_fold(&self) -> bool {
-        let has = |s: &str| s.contains(YES) || s.contains(NO);
+        let has = |s: &str| s.contains(YES) || s.contains(NO) || s.contains('…');
         self.title.as_deref().is_some_and(has)
             || self.empty.contains(NO)
             || self.cols.iter().any(|c| has(&c.header))
@@ -414,6 +525,58 @@ impl Table {
             *cell = fold_ascii(cell);
         }
         t
+    }
+}
+
+/// Terminals narrower than this get one `HEADER: value` block per row instead of a grid.
+const STACK_BELOW: usize = 40;
+
+impl Table {
+    /// The narrow-terminal form: the title, then each row as `HEADER: value` lines.
+    fn stacked(&self, g: &Glyphs, body: &[Vec<String>], max: usize) -> String {
+        let max = max.max(8);
+        let mut out = Vec::new();
+        if let Some(t) = &self.title {
+            let shown = fit(&t.replace('\n', " "), max, Overflow::Truncate, g.ellipsis)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            out.push(g.h.to_string().repeat(display_width(&shown).max(1)));
+            out.push(shown);
+            out.push(g.h.to_string().repeat(max.min(24)));
+        }
+        let label_w = self
+            .cols
+            .iter()
+            .map(|c| display_width(&c.header))
+            .max()
+            .unwrap_or(0)
+            .min(max / 2);
+        for (ri, row) in body.iter().enumerate() {
+            if ri > 0 {
+                out.push(String::new());
+            }
+            for (c, cell) in self.cols.iter().zip(row) {
+                let label = fit(&c.header, label_w, Overflow::Truncate, g.ellipsis)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                let prefix = format!("{label}: ");
+                let room = max.saturating_sub(display_width(&prefix)).max(1);
+                for (li, line) in fit(cell, room, Overflow::Wrap, g.ellipsis)
+                    .iter()
+                    .enumerate()
+                {
+                    let lead = if li == 0 {
+                        prefix.clone()
+                    } else {
+                        " ".repeat(display_width(&prefix))
+                    };
+                    out.push(format!("{lead}{line}").trim_end().to_string());
+                }
+            }
+        }
+        out.join("\n")
     }
 }
 
@@ -636,9 +799,12 @@ mod tests {
     #[test]
     fn long_cells_wrap_to_the_terminal_width() {
         let mut t = Table::new(&["K", "V"]);
-        t.push(["path", "alpha beta gamma delta epsilon zeta eta theta"]);
-        let s = t.render(Style::Ascii, Some(30));
-        assert!(s.lines().all(|l| display_width(l) <= 30), "{s}");
+        t.push([
+            "path",
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda",
+        ]);
+        let s = t.render(Style::Ascii, Some(40));
+        assert!(s.lines().all(|l| display_width(l) <= 40), "{s}");
         for word in ["alpha", "epsilon", "theta"] {
             assert!(s.contains(word), "{word} lost: {s}");
         }
@@ -648,23 +814,33 @@ mod tests {
     #[test]
     fn truncating_columns_end_in_an_ellipsis() {
         let mut t = Table::new(&["V"]).truncate(0);
-        t.push(["abcdefghijklmnopqrstuvwxyz"]);
-        let ascii = t.render(Style::Ascii, Some(12));
-        assert!(ascii.contains("| abcde... |"), "{ascii}");
-        let uni = t.render(Style::Unicode, Some(12));
-        assert!(uni.contains("│ abcdefg… │"), "{uni}");
-        assert!(ascii.lines().all(|l| display_width(l) <= 12));
+        t.push(["abcdefghij".repeat(6)]);
+        let ascii = t.render(Style::Ascii, Some(40));
+        assert!(
+            ascii.contains(&format!("| {}abc... |", "abcdefghij".repeat(3))),
+            "{ascii}"
+        );
+        let uni = t.render(Style::Unicode, Some(40));
+        assert!(
+            uni.contains(&format!("│ {}abcde… │", "abcdefghij".repeat(3))),
+            "{uni}"
+        );
+        assert!(ascii.lines().all(|l| display_width(l) <= 40));
     }
 
     #[test]
     fn a_word_longer_than_the_column_breaks_mid_word() {
         let mut t = Table::new(&["V"]);
-        t.push(["abcdefghijklmnop"]);
-        let s = t.render(Style::Ascii, Some(10));
-        assert!(s.lines().all(|l| display_width(l) <= 10), "{s}");
-        for part in ["| abcdef |", "| ghijkl |", "| mnop   |"] {
-            assert!(s.contains(part), "{part}: {s}");
-        }
+        t.push(["0123456789".repeat(5)]);
+        let s = t.render(Style::Ascii, Some(40));
+        assert!(s.lines().all(|l| display_width(l) <= 40), "{s}");
+        let first = format!("{}012345", "0123456789".repeat(3));
+        let rest = format!("6789{}", "0123456789");
+        assert!(s.contains(&format!("| {first} |")), "{s}");
+        assert!(
+            s.contains(&format!("| {rest}{} |", " ".repeat(36 - rest.len()))),
+            "{s}"
+        );
     }
 
     #[test]
@@ -754,5 +930,150 @@ mod tests {
         assert_eq!(width_from(Some("5")), None);
         assert_eq!(width_from(Some("wide")), None);
         assert_eq!(width_from(None), None);
+    }
+
+    fn modifiers() -> Table {
+        let mut t = Table::new(&["WORD", "MEANING", "WHERE"]).title("modifier words");
+        t.push([
+            "safe",
+            "read-only: every device write is refused before anything is sent",
+            "any command",
+        ]);
+        t.push([
+            "volatile",
+            "session only: do not write onboard memory, keep it in the session",
+            "dpi set, dpi stages set, brightness set, light static",
+        ]);
+        t.push([
+            "persist",
+            "store onboard (buttons: unproven)",
+            "bind set, profile apply",
+        ]);
+        t
+    }
+
+    fn tokens(text: &str) -> Vec<String> {
+        let mut v: Vec<String> = text
+            .lines()
+            .filter(|l| l.starts_with('|') || l.starts_with('│'))
+            .flat_map(|l| l.split_whitespace())
+            .filter(|w| *w != "|" && *w != "│")
+            .map(String::from)
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn source_tokens(t: &Table) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        v.extend(
+            t.title
+                .iter()
+                .flat_map(|s| s.split_whitespace())
+                .map(String::from),
+        );
+        v.extend(
+            t.cols
+                .iter()
+                .flat_map(|c| c.header.split_whitespace())
+                .map(String::from),
+        );
+        v.extend(
+            t.rows
+                .iter()
+                .flatten()
+                .flat_map(|c| c.split_whitespace())
+                .map(String::from),
+        );
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn nothing_overflows_at_any_width_and_wrapped_text_reassembles() {
+        let t = modifiers();
+        for style in [Style::Ascii, Style::Unicode] {
+            for width in [40, 60, 80, 120] {
+                let s = t.render(style, Some(width));
+                let widths: Vec<usize> = s.lines().map(display_width).collect();
+                assert!(widths.iter().all(|w| *w <= width), "{width}: {s}");
+                assert!(widths.windows(2).all(|w| w[0] == w[1]), "{width}: {s}");
+                assert_eq!(tokens(&s), source_tokens(&t), "{width}: {s}");
+            }
+        }
+        // a wide terminal leaves the table at its natural width
+        let natural = t.render(Style::Ascii, None);
+        assert_eq!(t.render(Style::Ascii, Some(400)), natural);
+    }
+
+    #[test]
+    fn wrapped_rows_keep_their_borders_aligned() {
+        let s = modifiers().render(Style::Unicode, Some(50));
+        for l in s.lines() {
+            assert!(
+                l.starts_with(['╭', '│', '├', '╰']) && l.ends_with(['╮', '│', '┤', '╯']),
+                "{l}"
+            );
+        }
+        assert!(s.lines().count() > 10, "long cells took more lines: {s}");
+    }
+
+    #[test]
+    fn a_long_title_is_cut_to_the_width_never_overflowed() {
+        let mut t = Table::new(&["A"])
+            .title("a title that is far longer than any narrow terminal could show");
+        t.push(["x"]);
+        for style in [Style::Ascii, Style::Unicode] {
+            let s = t.render(style, Some(40));
+            assert!(s.lines().all(|l| display_width(l) <= 40), "{s}");
+            assert!(s.contains('…') || s.contains("..."), "{s}");
+        }
+    }
+
+    #[test]
+    fn very_narrow_terminals_get_stacked_blocks() {
+        let t = modifiers();
+        for width in [20, 30, 39] {
+            let s = t.render(Style::Ascii, Some(width));
+            assert!(s.lines().all(|l| display_width(l) <= width), "{width}: {s}");
+            assert!(!s.contains('+') || !s.contains('|'), "no grid: {s}");
+            assert!(
+                s.contains("WORD: safe") && s.contains("MEANING: read-only:"),
+                "{s}"
+            );
+            // every source word survives (headers repeat per row, so compare as a set)
+            for w in source_tokens(&t) {
+                assert!(s.contains(&w), "{w} lost at {width}: {s}");
+            }
+        }
+        let empty = Table::new(&["A", "B"]).title("t").when_empty("none here");
+        assert!(
+            empty
+                .render(Style::Ascii, Some(30))
+                .contains("A: none here")
+        );
+    }
+
+    #[test]
+    fn wide_characters_and_ticks_stay_aligned_when_squeezed() {
+        let mut t = Table::new(&["CAP", "READ", "NOTE"]);
+        t.push(["日本語 設定", YES, "漢字 かな カナ for the east asian text"]);
+        t.push(["plain", NO, "plain ascii words that need wrapping here"]);
+        for width in [40, 60] {
+            let s = t.render(Style::Unicode, Some(width));
+            let widths: Vec<usize> = s.lines().map(display_width).collect();
+            assert!(widths.iter().all(|w| *w <= width), "{s}");
+            assert!(widths.windows(2).all(|w| w[0] == w[1]), "{s}");
+        }
+    }
+
+    #[test]
+    fn width_for_defaults_to_100_on_a_terminal_and_nothing_when_piped() {
+        assert_eq!(width_for(Some("72"), true, Some(150)), Some(72));
+        assert_eq!(width_for(None, true, Some(150)), Some(150));
+        assert_eq!(width_for(None, true, None), Some(100));
+        assert_eq!(width_for(None, false, None), None);
+        assert_eq!(width_for(Some("bogus"), true, None), Some(100));
+        assert_eq!(width_for(Some("90"), false, None), Some(90));
     }
 }

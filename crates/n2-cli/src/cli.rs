@@ -1,419 +1,1253 @@
-//! The command-line grammar (clap). Parsing only: no device or file is touched here.
+//! The command-line grammar, parsed by hand: no flags and no dashes.
+//!
+//! `neuron2 [group] [verb or target] [arguments...] [modifier words...]`
+//!
+//! A group's bare form shows its state; verbs exist only for actions; `help` works everywhere.
+//! Modifier words (`safe`, `on <pid>`, `volatile`, `persist`, `unverified`, `dry`) go after the
+//! arguments and are checked against what the verb accepts ([`crate::help`] holds that table).
+//! Parsing touches no device and no file.
 
+use crate::help::{self, GroupSpec};
 use crate::spec::{self, Topic};
-use clap::{Args, Parser, Subcommand};
+use crate::tips::nearest;
 use n2_device::writes::payload::{DPI_MAX, DPI_MIN, MAX_DPI_STAGES};
 use n2_settings::Button;
 
-/// The DPI range the writer accepts, as a clap range.
-fn dpi_range() -> std::ops::RangeInclusive<i64> {
-    i64::from(DPI_MIN)..=i64::from(DPI_MAX)
+/// A command line the grammar rejects: what is wrong and, usually, what to do instead.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageError {
+    pub message: String,
+    pub tip: Option<String>,
 }
 
-fn pid_arg(s: &str) -> Result<u16, String> {
-    spec::parse_pid(s).map_err(|e| e.to_string())
+type Res<T> = Result<T, UsageError>;
+
+fn fail<T>(message: impl Into<String>, tip: impl Into<String>) -> Res<T> {
+    Err(UsageError {
+        message: message.into(),
+        tip: Some(tip.into()),
+    })
 }
 
-fn button_arg(s: &str) -> Result<Button, String> {
-    spec::parse_button(s).map_err(|e| e.to_string())
-}
-
-#[derive(Parser)]
-#[command(
-    name = "neuron2",
-    version,
-    about = "Onboard configuration for Razer devices: DPI, polling, lighting and button binds, kept in the device"
-)]
-pub struct Cli {
-    /// read-only: refuse every device write
-    #[arg(long, global = true)]
+/// The modifiers that apply to every command.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Globals {
+    /// `safe`: refuse every device write.
     pub safe: bool,
-    /// act on the device with this pid (hex) when several are connected
-    #[arg(long, global = true, value_name = "PID", value_parser = pid_arg)]
+    /// `on <pid>`: the device to act on.
     pub pid: Option<u16>,
-    /// with no command: an overview of the connected devices and the available commands
-    #[command(subcommand)]
-    pub cmd: Option<Cmd>,
+    /// `all`: print everything, however tall.
+    pub all: bool,
 }
 
-#[derive(Subcommand)]
+/// What to do with the line.
+#[derive(Debug)]
+pub enum Action {
+    /// Print help for a group, or the top-level help.
+    Help(Option<&'static GroupSpec>),
+    /// Run a command; `None` is the overview.
+    Run(Option<Cmd>),
+}
+
+#[derive(Debug)]
+pub struct Parsed {
+    pub globals: Globals,
+    pub action: Action,
+}
+
+#[derive(Debug)]
 pub enum Cmd {
-    /// List connected, recognized Razer devices
-    List,
-    /// Show a device's firmware, mode, DPI, polling, brightness and battery
     Info,
-    /// List every Razer control pipe, recognized or not (read-only)
     Discover,
-    /// Learn unknown Razer devices into devices/auto/
     Adopt(AdoptArgs),
-    /// Show battery level and charging state
     Battery,
-    /// DPI: show or set the active DPI, or manage the stage list
     Dpi(DpiArgs),
-    /// Polling rate in Hz: show or set
-    Polling {
-        /// 125, 250, 500, 1000 (and 2000, 4000, 8000 on hi-res devices); omit to read
-        hz: Option<u32>,
-    },
-    /// Lighting brightness: show or set
-    Brightness {
-        /// 0 to 100; omit to read
-        #[arg(value_parser = clap::value_parser!(u8).range(0..=100))]
-        pct: Option<u8>,
-        /// session only: do not write to onboard memory
-        #[arg(long)]
-        volatile: bool,
-    },
-    /// Lighting: static colour, saved looks, per-key maps
-    Light {
-        #[command(subcommand)]
-        action: Option<LightCmd>,
-    },
-    /// Button binds: list, set, clear
-    Bind {
-        #[command(subcommand)]
-        action: Option<BindCmd>,
-    },
-    /// Profiles: named bundles of onboard settings
-    Profile {
-        #[command(subcommand)]
-        action: Option<ProfileCmd>,
-    },
-    /// Check the data directory and connected hardware; prepare first use
+    Polling { hz: Option<u32> },
+    Brightness { pct: Option<u8>, volatile: bool },
+    Light { action: Option<LightCmd> },
+    Bind { action: Option<BindCmd> },
+    Profile { action: Option<ProfileCmd> },
     Setup(SetupArgs),
-    /// List the names the command line understands (keys, colours, ...)
-    Catalogue {
-        #[arg(value_enum)]
-        topic: Option<Topic>,
-    },
+    Catalogue { topic: Option<Topic> },
 }
 
-#[derive(Args)]
+#[derive(Debug)]
 pub struct AdoptArgs {
-    /// print what would be written instead of writing devices/auto/<pid>.toml
-    #[arg(long)]
     pub dry_run: bool,
 }
 
-#[derive(Args)]
-#[command(args_conflicts_with_subcommands = true)]
+#[derive(Debug, Default)]
 pub struct DpiArgs {
-    /// DPI to set, 100 to 45000; omit to read
-    #[arg(value_parser = clap::value_parser!(u16).range(dpi_range()))]
     pub value: Option<u16>,
-    /// vertical DPI when it differs from the horizontal one
-    #[arg(long, value_parser = clap::value_parser!(u16).range(dpi_range()))]
     pub y: Option<u16>,
-    /// session only: do not write to onboard memory
-    #[arg(long)]
     pub volatile: bool,
-    #[command(subcommand)]
     pub action: Option<DpiCmd>,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug)]
 pub enum DpiCmd {
-    /// The stage list (what the DPI button cycles): show, or replace with the values given
     Stages {
-        /// 1 to 5 DPI values; omit to read
-        #[arg(value_parser = clap::value_parser!(u16).range(dpi_range()), num_args = 0..=MAX_DPI_STAGES)]
         values: Vec<u16>,
-        /// which stage is active, counting from 1
-        #[arg(long, default_value_t = 1)]
         active: u8,
-        /// session only: do not write to onboard memory
-        #[arg(long)]
         volatile: bool,
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Debug)]
 pub enum LightCmd {
-    /// Describe the device's lighting
     Show,
-    /// Paint the whole device one colour
     Static {
-        /// hex like ff8000 or #f80, or a name (see `catalogue colours`)
         colour: String,
-        #[arg(long)]
         volatile: bool,
     },
-    /// Paint individual keys: INDEX=COLOUR pairs
     Keys {
-        /// LED index = colour, like 12=ff0000 (index is row * cols + col)
-        #[arg(required = true)]
         assigns: Vec<String>,
-        /// colour for every key not listed
-        #[arg(long)]
         base: Option<String>,
-        #[arg(long)]
         volatile: bool,
     },
-    /// Saved looks
     Look {
-        #[command(subcommand)]
         action: Option<LookCmd>,
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Debug)]
 pub enum LookCmd {
-    /// List saved looks
     List,
-    /// Show one look
-    Show { name: String },
-    /// Save a look: a whole-device colour, per-key entries, or both
+    Show {
+        name: String,
+    },
     Save {
         name: String,
-        /// whole-device colour
-        #[arg(long)]
         colour: Option<String>,
-        /// per-key entry INDEX=COLOUR (repeatable)
-        #[arg(long = "key", value_name = "INDEX=COLOUR")]
         keys: Vec<String>,
     },
-    /// Delete a saved look
-    Delete { name: String },
-    /// Paint a saved look onto the device
+    Delete {
+        name: String,
+    },
     Apply {
         name: String,
-        #[arg(long)]
         volatile: bool,
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Debug)]
 pub enum BindCmd {
-    /// Show each button's current function as stored in the device
     List {
-        /// profile to read: 0 is the live profile, 1 to 5 the onboard slots
-        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=5))]
         slot: u8,
     },
-    /// Bind a button to a key, mouse button or DPI step
     Set {
-        /// button id: a number, or hex like 0x4b (see `bind list`)
-        #[arg(value_parser = button_arg)]
         button: Button,
-        /// key:ctrl+s, mouse:back, dpi:cycle (a bare ctrl+s is a key)
         output: String,
-        /// ask the writer to store it onboard (the button-store protocol is not hardware-proven)
-        #[arg(long)]
         persist: bool,
-        /// write mouse and DPI-step binds too, though their encodings are not hardware-verified
-        #[arg(long)]
         allow_unverified: bool,
     },
-    /// Put a button (or every button) back to its factory function
     Clear {
-        #[arg(value_parser = button_arg, required_unless_present = "all")]
         button: Option<Button>,
-        /// every button the definition lists
-        #[arg(long, conflicts_with = "button")]
         all: bool,
-        /// ask the writer to store it onboard (the button-store protocol is not hardware-proven)
-        #[arg(long)]
         persist: bool,
     },
 }
 
-#[derive(Subcommand)]
+#[derive(Debug)]
 pub enum ProfileCmd {
-    /// List saved profiles
     List,
-    /// Show one profile
-    Show { name: String },
-    /// Write a profile to the device
+    Show {
+        name: String,
+    },
     Apply {
         name: String,
-        /// session only, whatever the profile says
-        #[arg(long, conflicts_with = "persist")]
         volatile: bool,
-        /// flash to onboard memory, whatever the profile says
-        #[arg(long)]
         persist: bool,
-        /// write mouse and DPI-step binds too, though their encodings are not hardware-verified
-        #[arg(long)]
         allow_unverified: bool,
     },
-    /// Capture the device's current settings as a profile
     Save {
         name: String,
-        /// also record this saved look
-        #[arg(long)]
         look: Option<String>,
-        /// capture the onboard settings (not the live ones) and flash them when applied
-        #[arg(long)]
         persist: bool,
     },
-    /// Delete a saved profile
-    Delete { name: String },
-    /// Compare two profiles, or one profile against the device
+    Delete {
+        name: String,
+    },
     Diff {
         a: String,
-        /// second profile; omit to compare against the connected device
         b: Option<String>,
     },
-    /// Write a timestamped snapshot of the device's settings to the backups directory
     Backup,
 }
 
-#[derive(Args)]
+#[derive(Debug)]
 pub struct SetupArgs {
-    /// learn unknown connected devices as part of setup
-    #[arg(long)]
     pub adopt: bool,
+}
+
+// ── modifiers ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Default)]
+struct Mods {
+    safe: bool,
+    pid: Option<u16>,
+    volatile: bool,
+    persist: bool,
+    unverified: bool,
+    dry: bool,
+    all: bool,
+}
+
+impl Mods {
+    /// The command-specific modifiers that were given (`safe` and `on` always apply).
+    fn used(&self) -> Vec<&'static str> {
+        let mut u = Vec::new();
+        for (on, word) in [
+            (self.volatile, "volatile"),
+            (self.persist, "persist"),
+            (self.unverified, "unverified"),
+            (self.dry, "dry"),
+        ] {
+            if on {
+                u.push(word);
+            }
+        }
+        u
+    }
+}
+
+const MOD_WORDS: [&str; 7] = [
+    "safe",
+    "on",
+    "volatile",
+    "persist",
+    "unverified",
+    "dry",
+    "all",
+];
+
+fn is_mod_word(t: &str) -> bool {
+    MOD_WORDS.contains(&t)
+}
+
+fn is_help_word(t: &str) -> bool {
+    matches!(t, "help" | "-h" | "--help")
+}
+
+fn is_number(t: &str) -> bool {
+    !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn help_tip(g: &GroupSpec) -> String {
+    format!("see `neuron2 {} help`", g.name)
+}
+
+/// Take the modifier words off the end of `args`, never cutting into the first `min` arguments
+/// (so a profile may be called `dry`).
+fn strip_mods(g: &GroupSpec, args: &[String], min: usize) -> Res<(Vec<String>, Mods)> {
+    let mut v = args.to_vec();
+    let mut m = Mods::default();
+    loop {
+        let n = v.len();
+        if n > min {
+            let hit = match v[n - 1].as_str() {
+                "safe" => {
+                    m.safe = true;
+                    true
+                }
+                "volatile" => {
+                    m.volatile = true;
+                    true
+                }
+                "persist" => {
+                    m.persist = true;
+                    true
+                }
+                "unverified" => {
+                    m.unverified = true;
+                    true
+                }
+                "dry" => {
+                    m.dry = true;
+                    true
+                }
+                "all" => {
+                    m.all = true;
+                    true
+                }
+                _ => false,
+            };
+            if hit {
+                v.pop();
+                continue;
+            }
+        }
+        if n >= min + 2 && v[n - 2] == "on" {
+            m.pid = Some(spec::parse_pid(&v[n - 1]).or_else(|e| fail(e.to_string(), help_tip(g)))?);
+            v.truncate(n - 2);
+            continue;
+        }
+        break;
+    }
+    Ok((v, m))
+}
+
+/// The modifiers given must be ones this verb takes.
+fn mods_ok(g: &GroupSpec, path: &str, m: &Mods) -> Res<()> {
+    let allowed = g.mods_for(path);
+    for used in m.used() {
+        if !allowed.contains(&used) {
+            let here = if allowed.is_empty() {
+                "only `safe` and `on <pid>` apply here".to_string()
+            } else {
+                format!("here: {}, `safe`, `on <pid>`", allowed.join(", "))
+            };
+            return fail(
+                format!(
+                    "'{used}' does not apply to `neuron2 {}{}{path}`",
+                    g.name,
+                    if path.is_empty() { "" } else { " " }
+                ),
+                format!("{here}; {}", help_tip(g)),
+            );
+        }
+    }
+    Ok(())
+}
+
+// ── errors ────────────────────────────────────────────────────────────────────────────────
+
+/// A word that is not a verb of `g`: the closest verb, or the pointer to the bare command.
+fn unknown_verb<T>(g: &GroupSpec, tok: &str) -> Res<T> {
+    let tip = if matches!(tok, "show" | "list" | "get" | "status" | "read" | "view") {
+        format!(
+            "there is no `{tok}` verb: the bare command shows it, `neuron2 {}`; {}",
+            g.name,
+            help_tip(g)
+        )
+    } else if let Some(n) = nearest(tok, g.verb_words()) {
+        format!("did you mean '{n}'? {}", help_tip(g))
+    } else {
+        help_tip(g)
+    };
+    fail(
+        format!("unknown word '{tok}' for `neuron2 {}`", g.name),
+        tip,
+    )
+}
+
+fn count_error<T>(g: &GroupSpec, path: &str, usage: &str, got: usize) -> Res<T> {
+    fail(
+        format!(
+            "`neuron2 {} {path}` takes {usage}, got {got} word{}",
+            g.name,
+            if got == 1 { "" } else { "s" }
+        ),
+        help_tip(g),
+    )
+}
+
+fn number<T: TryFrom<i64>>(g: &GroupSpec, what: &str, s: &str, lo: i64, hi: i64) -> Res<T> {
+    let Ok(v) = s.parse::<i64>() else {
+        return fail(
+            format!("'{s}' is not valid for {what}: expected a whole number."),
+            help_tip(g),
+        );
+    };
+    match T::try_from(v) {
+        Ok(t) if (lo..=hi).contains(&v) => Ok(t),
+        _ => fail(
+            format!("'{s}' is not valid for {what}: must be between {lo} and {hi}."),
+            help_tip(g),
+        ),
+    }
+}
+
+fn dpi_value(g: &GroupSpec, s: &str) -> Res<u16> {
+    number(g, "DPI", s, i64::from(DPI_MIN), i64::from(DPI_MAX))
+}
+
+fn dash_error(tok: &str) -> Option<UsageError> {
+    if !tok.starts_with('-') || tok.len() < 2 {
+        return None;
+    }
+    let word = match tok {
+        "--safe" => "safe",
+        "--pid" => "on <pid>",
+        "--volatile" => "volatile",
+        "--persist" => "persist",
+        "--allow-unverified" => "unverified",
+        "--dry-run" => "dry",
+        "--active" => "active N",
+        "--slot" => "slot N",
+        "--colour" => "colour C",
+        "--key" => "key K=C",
+        "--base" => "base C",
+        "--look" => "look NAME",
+        "--all" => "all",
+        "--adopt" => "adopt",
+        "--y" => "a second number",
+        _ => "",
+    };
+    Some(UsageError {
+        message: format!("'{tok}': there are no dashes in neuron2 command lines"),
+        tip: Some(if tok == "--json" {
+            "tables are the only output; run `neuron2 help`".to_string()
+        } else if word.is_empty() {
+            "options are plain words after the arguments; run `neuron2 help`".to_string()
+        } else {
+            format!("write `{word}` as a word after the arguments; run `neuron2 help`")
+        }),
+    })
+}
+
+fn unknown_group(tok: &str) -> UsageError {
+    let mut names: Vec<&str> = help::GROUPS.iter().map(|g| g.name).collect();
+    names.push("help");
+    let tip = match nearest(tok, names) {
+        _ if tok == "list" => {
+            "there is no `list`: bare `neuron2` shows the connected devices".to_string()
+        }
+        Some(n) => format!("did you mean '{n}'? run `neuron2 help` for the command list"),
+        None => "run `neuron2 help` for the command list".to_string(),
+    };
+    UsageError {
+        message: format!("unknown command '{tok}'"),
+        tip: Some(tip),
+    }
+}
+
+// ── entry ─────────────────────────────────────────────────────────────────────────────────
+
+/// Parse the words after the program name.
+pub fn parse(args: &[String]) -> Res<Parsed> {
+    let run = |cmd: Option<Cmd>, m: &Mods| Parsed {
+        globals: Globals {
+            safe: m.safe,
+            pid: m.pid,
+            all: m.all,
+        },
+        action: Action::Run(cmd),
+    };
+    let helped = |g: Option<&'static GroupSpec>| Parsed {
+        globals: Globals::default(),
+        action: Action::Help(g),
+    };
+    let Some(first) = args.first() else {
+        return Ok(run(None, &Mods::default()));
+    };
+    let group = help::group(first);
+    // `help`, `-h` and `--help` all print the help tables (only `help` is documented).
+    if is_help_word(first) {
+        return Ok(helped(None));
+    }
+    if group.is_some() && args[1..].iter().any(|a| a == "-h" || a == "--help") {
+        return Ok(helped(group));
+    }
+    if let Some(e) = args.iter().find_map(|a| dash_error(a)) {
+        return Err(e);
+    }
+    let Some(g) = group else {
+        // A line of nothing but modifiers (`neuron2 safe`) is the overview with that modifier.
+        if is_mod_word(first) {
+            let (rest, m) = strip_mods(&help::GROUPS[0], args, 0)?;
+            if rest.is_empty() {
+                return Ok(run(None, &m));
+            }
+        }
+        return Err(unknown_group(first));
+    };
+    let rest = &args[1..];
+    let sub_help = matches!(rest, [a, h] if matches!(a.as_str(), "stages" | "look") && h == "help");
+    if (rest.len() == 1 && rest[0] == "help") || sub_help {
+        return Ok(helped(Some(g)));
+    }
+    let (cmd, m) = parse_group(g, rest)?;
+    Ok(run(Some(cmd), &m))
+}
+
+fn parse_group(g: &'static GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    match g.name {
+        "info" => bare(g, rest, Cmd::Info),
+        "discover" => bare(g, rest, Cmd::Discover),
+        "battery" => bare(g, rest, Cmd::Battery),
+        "adopt" => {
+            let (a, m) = strip_mods(g, rest, 0)?;
+            if let Some(t) = a.first() {
+                return unknown_verb(g, t);
+            }
+            mods_ok(g, "", &m)?;
+            Ok((Cmd::Adopt(AdoptArgs { dry_run: m.dry }), m))
+        }
+        "dpi" => dpi(g, rest),
+        "polling" => polling(g, rest),
+        "brightness" => brightness(g, rest),
+        "light" => light(g, rest),
+        "bind" => bind(g, rest),
+        "profile" => profile(g, rest),
+        "setup" => setup(g, rest),
+        _ => catalogue(g, rest),
+    }
+}
+
+/// A group with no arguments at all.
+fn bare(g: &GroupSpec, rest: &[String], cmd: Cmd) -> Res<(Cmd, Mods)> {
+    let (a, m) = strip_mods(g, rest, 0)?;
+    if let Some(t) = a.first() {
+        return unknown_verb(g, t);
+    }
+    mods_ok(g, "", &m)?;
+    Ok((cmd, m))
+}
+
+/// The first word of `rest` when it is a verb or target candidate (not a modifier word).
+fn head(rest: &[String]) -> Option<&str> {
+    rest.first().map(String::as_str).filter(|t| !is_mod_word(t))
+}
+
+/// `rest` has no words besides modifiers.
+fn nothing_more(g: &GroupSpec, path: &str, rest: &[String]) -> Res<Mods> {
+    let (a, m) = strip_mods(g, rest, 0)?;
+    if let Some(t) = a.first() {
+        return unknown_verb(g, t);
+    }
+    mods_ok(g, path, &m)?;
+    Ok(m)
+}
+
+// ── dpi ───────────────────────────────────────────────────────────────────────────────────
+
+fn dpi(g: &'static GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    match head(rest) {
+        Some("stages") => stages(g, &rest[1..]),
+        Some("set") => set_dpi(g, &rest[1..]),
+        Some(t) if is_number(t) => set_dpi(g, rest),
+        Some(t) => unknown_verb(g, t),
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            Ok((Cmd::Dpi(DpiArgs::default()), m))
+        }
+    }
+}
+
+fn set_dpi(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let (a, m) = strip_mods(g, rest, 1)?;
+    if a.is_empty() || a.len() > 2 {
+        return count_error(g, "set", "X and optionally Y", a.len());
+    }
+    mods_ok(g, "set", &m)?;
+    let x = dpi_value(g, &a[0])?;
+    let y = a.get(1).map(|s| dpi_value(g, s)).transpose()?;
+    Ok((
+        Cmd::Dpi(DpiArgs {
+            value: Some(x),
+            y,
+            volatile: m.volatile,
+            action: None,
+        }),
+        m,
+    ))
+}
+
+fn stages(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let (values_from, path) = match head(rest) {
+        Some("set") => (&rest[1..], "stages set"),
+        Some(t) if is_number(t) => (rest, "stages set"),
+        Some(t) => return unknown_verb(g, t),
+        None => {
+            let m = nothing_more(g, "stages", rest)?;
+            let cmd = DpiCmd::Stages {
+                values: Vec::new(),
+                active: 1,
+                volatile: false,
+            };
+            return Ok((
+                Cmd::Dpi(DpiArgs {
+                    action: Some(cmd),
+                    ..DpiArgs::default()
+                }),
+                m,
+            ));
+        }
+    };
+    let (a, m) = strip_mods(g, values_from, 1)?;
+    mods_ok(g, path, &m)?;
+    let (vals, act) = match a.iter().position(|t| t == "active") {
+        Some(i) => (&a[..i], Some(&a[i + 1..])),
+        None => (&a[..], None),
+    };
+    if vals.is_empty() || vals.len() > MAX_DPI_STAGES {
+        return fail(
+            format!(
+                "dpi stages need 1 to {MAX_DPI_STAGES} values, got {}",
+                vals.len()
+            ),
+            "give 1 to 5 stage values, like `neuron2 dpi stages set 400 800 1600`",
+        );
+    }
+    let values = vals
+        .iter()
+        .map(|s| dpi_value(g, s))
+        .collect::<Res<Vec<u16>>>()?;
+    let active = match act {
+        None => 1,
+        Some([n]) => number::<u8>(g, "active", n, 0, 255)?,
+        Some(_) => return fail("`active` takes one number", "like `... active 2`"),
+    };
+    Ok((
+        Cmd::Dpi(DpiArgs {
+            action: Some(DpiCmd::Stages {
+                values,
+                active,
+                volatile: m.volatile,
+            }),
+            ..DpiArgs::default()
+        }),
+        m,
+    ))
+}
+
+// ── polling, brightness ───────────────────────────────────────────────────────────────────
+
+fn polling(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let from = match head(rest) {
+        Some("set") => &rest[1..],
+        Some(t) if is_number(t) => rest,
+        Some(t) => return unknown_verb(g, t),
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            return Ok((Cmd::Polling { hz: None }, m));
+        }
+    };
+    let (a, m) = strip_mods(g, from, 1)?;
+    if a.len() != 1 {
+        return count_error(g, "set", "HZ", a.len());
+    }
+    mods_ok(g, "set", &m)?;
+    let hz = number::<u32>(g, "HZ", &a[0], 0, i64::from(u32::MAX))?;
+    Ok((Cmd::Polling { hz: Some(hz) }, m))
+}
+
+fn brightness(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let from = match head(rest) {
+        Some("set") => &rest[1..],
+        Some(t) if is_number(t) => rest,
+        Some(t) => return unknown_verb(g, t),
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            return Ok((
+                Cmd::Brightness {
+                    pct: None,
+                    volatile: false,
+                },
+                m,
+            ));
+        }
+    };
+    let (a, m) = strip_mods(g, from, 1)?;
+    if a.len() != 1 {
+        return count_error(g, "set", "PCT", a.len());
+    }
+    mods_ok(g, "set", &m)?;
+    let pct = number::<u8>(g, "PCT", &a[0], 0, 100)?;
+    Ok((
+        Cmd::Brightness {
+            pct: Some(pct),
+            volatile: m.volatile,
+        },
+        m,
+    ))
+}
+
+// ── light ─────────────────────────────────────────────────────────────────────────────────
+
+fn light(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let wrap = |a: LightCmd, m: Mods| Ok((Cmd::Light { action: Some(a) }, m));
+    match head(rest) {
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            Ok((Cmd::Light { action: None }, m))
+        }
+        Some("static") => {
+            let (a, m) = strip_mods(g, &rest[1..], 1)?;
+            if a.len() != 1 {
+                return count_error(g, "static", "COLOUR", a.len());
+            }
+            mods_ok(g, "static", &m)?;
+            let volatile = m.volatile;
+            wrap(
+                LightCmd::Static {
+                    colour: a[0].clone(),
+                    volatile,
+                },
+                m,
+            )
+        }
+        Some("keys") => {
+            let (a, m) = strip_mods(g, &rest[1..], 1)?;
+            mods_ok(g, "keys", &m)?;
+            let (assigns, base) = match a.iter().position(|t| t == "base") {
+                Some(i) if i + 2 == a.len() => (&a[..i], Some(a[i + 1].clone())),
+                Some(_) => return fail("`base` takes one colour, last", "like `... base black`"),
+                None => (&a[..], None),
+            };
+            if assigns.is_empty() {
+                return count_error(g, "keys", "KEY=COLOUR pairs", 0);
+            }
+            if let Some(bad) = assigns.iter().find(|t| !t.contains('=')) {
+                return fail(
+                    format!("'{bad}' is not KEY=COLOUR, like 12=ff0000 or w=red"),
+                    help_tip(g),
+                );
+            }
+            let volatile = m.volatile;
+            wrap(
+                LightCmd::Keys {
+                    assigns: assigns.to_vec(),
+                    base,
+                    volatile,
+                },
+                m,
+            )
+        }
+        Some("look") => {
+            let (cmd, m) = look(g, &rest[1..])?;
+            wrap(LightCmd::Look { action: Some(cmd) }, m)
+        }
+        Some(t) => unknown_verb(g, t),
+    }
+}
+
+fn look(g: &GroupSpec, rest: &[String]) -> Res<(LookCmd, Mods)> {
+    let one_name = |path: &str, from: &[String]| -> Res<(String, Mods)> {
+        let (a, m) = strip_mods(g, from, 1)?;
+        if a.len() != 1 {
+            return count_error(g, path, "NAME", a.len());
+        }
+        mods_ok(g, path, &m)?;
+        Ok((a[0].clone(), m))
+    };
+    match head(rest) {
+        None => {
+            let m = nothing_more(g, "look", rest)?;
+            Ok((LookCmd::List, m))
+        }
+        Some("save") => {
+            let (a, m) = strip_mods(g, &rest[1..], 1)?;
+            mods_ok(g, "look save", &m)?;
+            let Some(name) = a.first() else {
+                return count_error(g, "look save", "NAME", 0);
+            };
+            let mut colour = None;
+            let mut keys = Vec::new();
+            let mut it = a[1..].iter();
+            while let Some(word) = it.next() {
+                let Some(value) = it.next() else {
+                    return fail(format!("'{word}' needs a value"), help_tip(g));
+                };
+                match word.as_str() {
+                    "colour" | "color" => colour = Some(value.clone()),
+                    "key" => keys.push(value.clone()),
+                    other => {
+                        return fail(
+                            format!("unknown word '{other}' in `light look save`"),
+                            "after the name: `colour C` and `key K=C`; see `neuron2 light help`",
+                        );
+                    }
+                }
+            }
+            Ok((
+                LookCmd::Save {
+                    name: name.clone(),
+                    colour,
+                    keys,
+                },
+                m,
+            ))
+        }
+        Some("delete") => {
+            let (name, m) = one_name("look delete", &rest[1..])?;
+            Ok((LookCmd::Delete { name }, m))
+        }
+        Some("apply") => {
+            let (name, m) = one_name("look apply", &rest[1..])?;
+            let volatile = m.volatile;
+            Ok((LookCmd::Apply { name, volatile }, m))
+        }
+        Some(t) if matches!(t, "list" | "show") => unknown_verb(g, t),
+        Some(_) => {
+            let (name, m) = one_name("look", rest)?;
+            Ok((LookCmd::Show { name }, m))
+        }
+    }
+}
+
+// ── bind ──────────────────────────────────────────────────────────────────────────────────
+
+fn bind(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let wrap = |a: BindCmd, m: Mods| Ok((Cmd::Bind { action: Some(a) }, m));
+    match head(rest) {
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            Ok((Cmd::Bind { action: None }, m))
+        }
+        Some("slot") => {
+            let (a, m) = strip_mods(g, &rest[1..], 1)?;
+            if a.len() != 1 {
+                return count_error(g, "slot", "N", a.len());
+            }
+            mods_ok(g, "slot", &m)?;
+            let slot = number::<u8>(g, "slot", &a[0], 0, 5)?;
+            wrap(BindCmd::List { slot }, m)
+        }
+        Some("set") => {
+            let (a, m) = strip_mods(g, &rest[1..], 2)?;
+            if a.len() != 2 {
+                return count_error(g, "set", "BUTTON and OUTPUT", a.len());
+            }
+            mods_ok(g, "set", &m)?;
+            let button = spec::parse_button(&a[0]).or_else(|e| fail(e.to_string(), help_tip(g)))?;
+            let (persist, allow_unverified) = (m.persist, m.unverified);
+            wrap(
+                BindCmd::Set {
+                    button,
+                    output: a[1].clone(),
+                    persist,
+                    allow_unverified,
+                },
+                m,
+            )
+        }
+        Some("clear") => {
+            let (a, m) = strip_mods(g, &rest[1..], 1)?;
+            if a.len() != 1 {
+                return count_error(g, "clear", "a BUTTON or `all`", a.len());
+            }
+            mods_ok(g, "clear", &m)?;
+            let persist = m.persist;
+            if a[0] == "all" {
+                return wrap(
+                    BindCmd::Clear {
+                        button: None,
+                        all: true,
+                        persist,
+                    },
+                    m,
+                );
+            }
+            let button = spec::parse_button(&a[0]).or_else(|e| fail(e.to_string(), help_tip(g)))?;
+            wrap(
+                BindCmd::Clear {
+                    button: Some(button),
+                    all: false,
+                    persist,
+                },
+                m,
+            )
+        }
+        Some(t) => unknown_verb(g, t),
+    }
+}
+
+// ── profile ───────────────────────────────────────────────────────────────────────────────
+
+fn profile(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let wrap = |a: ProfileCmd, m: Mods| Ok((Cmd::Profile { action: Some(a) }, m));
+    let names = |path: &str, from: &[String], min: usize, max: usize| -> Res<(Vec<String>, Mods)> {
+        let (a, m) = strip_mods(g, from, min)?;
+        if a.len() < min || a.len() > max {
+            return count_error(
+                g,
+                path,
+                if max == 2 {
+                    "A and optionally B"
+                } else {
+                    "NAME"
+                },
+                a.len(),
+            );
+        }
+        mods_ok(g, path, &m)?;
+        Ok((a, m))
+    };
+    match head(rest) {
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            Ok((Cmd::Profile { action: None }, m))
+        }
+        Some("apply") => {
+            let (a, m) = names("apply", &rest[1..], 1, 1)?;
+            if m.volatile && m.persist {
+                return fail(
+                    "`volatile` and `persist` exclude each other",
+                    "pick one, or neither to follow the profile",
+                );
+            }
+            let (volatile, persist, allow_unverified) = (m.volatile, m.persist, m.unverified);
+            wrap(
+                ProfileCmd::Apply {
+                    name: a[0].clone(),
+                    volatile,
+                    persist,
+                    allow_unverified,
+                },
+                m,
+            )
+        }
+        Some("save") => {
+            let (a, m) = strip_mods(g, &rest[1..], 1)?;
+            mods_ok(g, "save", &m)?;
+            let look = match a.as_slice() {
+                [_] => None,
+                [_, w, l] if w == "look" => Some(l.clone()),
+                other => {
+                    return count_error(g, "save", "NAME and optionally `look NAME`", other.len());
+                }
+            };
+            let persist = m.persist;
+            wrap(
+                ProfileCmd::Save {
+                    name: a[0].clone(),
+                    look,
+                    persist,
+                },
+                m,
+            )
+        }
+        Some("delete") => {
+            let (a, m) = names("delete", &rest[1..], 1, 1)?;
+            wrap(ProfileCmd::Delete { name: a[0].clone() }, m)
+        }
+        Some("diff") => {
+            let (a, m) = names("diff", &rest[1..], 1, 2)?;
+            wrap(
+                ProfileCmd::Diff {
+                    a: a[0].clone(),
+                    b: a.get(1).cloned(),
+                },
+                m,
+            )
+        }
+        Some("backup") => {
+            let m = nothing_more(g, "backup", &rest[1..])?;
+            wrap(ProfileCmd::Backup, m)
+        }
+        Some(t) if matches!(t, "list" | "show") => unknown_verb(g, t),
+        Some(_) => {
+            let (a, m) = names("", rest, 1, 1)?;
+            wrap(ProfileCmd::Show { name: a[0].clone() }, m)
+        }
+    }
+}
+
+// ── setup, catalogue ──────────────────────────────────────────────────────────────────────
+
+fn setup(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    match head(rest) {
+        None => {
+            let m = nothing_more(g, "", rest)?;
+            Ok((Cmd::Setup(SetupArgs { adopt: false }), m))
+        }
+        Some("adopt") => {
+            let m = nothing_more(g, "adopt", &rest[1..])?;
+            Ok((Cmd::Setup(SetupArgs { adopt: true }), m))
+        }
+        Some(t) => unknown_verb(g, t),
+    }
+}
+
+fn catalogue(g: &GroupSpec, rest: &[String]) -> Res<(Cmd, Mods)> {
+    let Some(t) = head(rest) else {
+        let m = nothing_more(g, "", rest)?;
+        return Ok((Cmd::Catalogue { topic: None }, m));
+    };
+    let Some(topic) = Topic::parse(t) else {
+        let tip = match nearest(t, Topic::names()) {
+            Some(n) => format!("did you mean '{n}'? topics: {}", Topic::names().join(", ")),
+            None => format!("topics: {}", Topic::names().join(", ")),
+        };
+        return fail(format!("'{t}' is not a catalogue topic"), tip);
+    };
+    let m = nothing_more(g, "", &rest[1..])?;
+    Ok((Cmd::Catalogue { topic: Some(topic) }, m))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use clap::CommandFactory as _;
 
-    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(std::iter::once("neuron2").chain(args.iter().copied()))
+    fn p(line: &str) -> Res<Parsed> {
+        let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+        parse(&words)
+    }
+
+    fn cmd(line: &str) -> Cmd {
+        match p(line).unwrap_or_else(|e| panic!("{line}: {e:?}")).action {
+            Action::Run(Some(c)) => c,
+            other => panic!("{line}: {other:?}"),
+        }
+    }
+
+    fn err(line: &str) -> UsageError {
+        match p(line) {
+            Err(e) => e,
+            Ok(x) => panic!("{line} should fail: {x:?}"),
+        }
+    }
+
+    fn tip(line: &str) -> String {
+        err(line).tip.unwrap_or_default()
     }
 
     #[test]
-    fn grammar_is_internally_consistent() {
-        Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn every_visible_command_has_a_one_line_about() {
-        for s in Cli::command().get_subcommands() {
-            let about = s.get_about().map(ToString::to_string).unwrap_or_default();
+    fn bare_and_help_forms() {
+        assert!(matches!(p("").unwrap().action, Action::Run(None)));
+        assert!(matches!(p("help").unwrap().action, Action::Help(None)));
+        assert!(matches!(p("--help").unwrap().action, Action::Help(None)));
+        assert!(matches!(p("-h").unwrap().action, Action::Help(None)));
+        for line in ["polling help", "polling --help", "polling -h"] {
+            let Action::Help(Some(g)) = p(line).unwrap().action else {
+                panic!("{line}")
+            };
+            assert_eq!(g.name, "polling");
+        }
+        for line in ["dpi stages help", "light look help"] {
             assert!(
-                !about.is_empty() && !about.contains('\n') && about.chars().count() <= 80,
-                "{}: {about:?}",
-                s.get_name()
+                matches!(p(line).unwrap().action, Action::Help(Some(_))),
+                "{line}"
             );
+        }
+        for g in &help::GROUPS {
+            let Action::Help(Some(h)) = p(&format!("{} help", g.name)).unwrap().action else {
+                panic!("{}", g.name)
+            };
+            assert_eq!(h.name, g.name);
         }
     }
 
     #[test]
-    fn global_flags_work_before_and_after_the_command() {
-        let c = parse(&["--safe", "--pid", "00a8", "list"]).unwrap();
-        assert!(c.safe);
-        assert_eq!(c.pid, Some(0xa8));
-        let c = parse(&["list", "--safe", "--pid", "0xA8"]).unwrap();
-        assert!(c.safe);
-        assert_eq!(c.pid, Some(0xa8));
-        assert!(parse(&["list", "--pid", "zz"]).is_err());
-        assert!(parse(&["--json", "list"]).is_err(), "--json is gone");
+    fn global_modifiers_in_any_order_after_the_arguments() {
+        let x = p("dpi set 1600 safe on 00a8").unwrap();
+        assert_eq!(
+            x.globals,
+            Globals {
+                safe: true,
+                pid: Some(0xa8),
+                all: false
+            }
+        );
+        let x = p("info on 0xA8").unwrap();
+        assert_eq!(x.globals.pid, Some(0xa8));
+        let x = p("battery safe").unwrap();
+        assert!(x.globals.safe);
+        assert!(matches!(p("safe").unwrap().action, Action::Run(None)));
+        assert!(p("safe").unwrap().globals.safe);
+        assert!(tip("info on zz").contains("help"));
     }
 
     #[test]
-    fn bare_invocation_and_bare_groups_parse() {
-        assert!(parse(&[]).unwrap().cmd.is_none());
-        let Some(Cmd::Bind { action: None }) = parse(&["bind"]).unwrap().cmd else {
-            panic!()
-        };
-        let Some(Cmd::Profile { action: None }) = parse(&["profile"]).unwrap().cmd else {
-            panic!()
-        };
-        let Some(Cmd::Light {
-            action: Some(LightCmd::Look { action: None }),
-        }) = parse(&["light", "look"]).unwrap().cmd
-        else {
-            panic!()
-        };
+    fn all_is_a_global_modifier_but_still_an_argument_where_it_is_one() {
+        assert!(p("battery all").unwrap().globals.all);
+        assert!(p("dpi set 1600 all").unwrap().globals.all);
+        assert!(p("all").unwrap().globals.all);
+        // `bind clear all` keeps `all` as the argument; a second one is the modifier
+        let x = p("bind clear all").unwrap();
+        assert!(!x.globals.all);
+        assert!(matches!(
+            x.action,
+            Action::Run(Some(Cmd::Bind {
+                action: Some(BindCmd::Clear { all: true, .. })
+            }))
+        ));
+        assert!(p("bind clear 5 all").unwrap().globals.all);
+        assert!(p("bind clear all all").unwrap().globals.all);
     }
 
     #[test]
-    fn dpi_forms() {
-        let Cmd::Dpi(a) = parse(&["dpi"]).unwrap().cmd.unwrap() else {
-            panic!()
-        };
+    fn no_dashes_anywhere() {
+        for (line, word) in [
+            ("dpi set 1600 --volatile", "volatile"),
+            ("--safe dpi", "safe"),
+            ("info --pid 00a8", "on <pid>"),
+            ("bind set 5 a --allow-unverified", "unverified"),
+            ("adopt --dry-run", "dry"),
+            ("bind list --slot 2", "slot N"),
+        ] {
+            let e = err(line);
+            assert!(e.message.contains("no dashes"), "{line}: {e:?}");
+            assert!(e.tip.unwrap().contains(word), "{line}");
+        }
+        assert!(tip("--json list").contains("tables"));
+    }
+
+    #[test]
+    fn polling_brightness_and_dpi_forms() {
+        assert!(matches!(cmd("polling"), Cmd::Polling { hz: None }));
+        assert!(matches!(
+            cmd("polling set 500"),
+            Cmd::Polling { hz: Some(500) }
+        ));
+        assert!(matches!(cmd("polling 500"), Cmd::Polling { hz: Some(500) }));
+        assert!(matches!(
+            cmd("brightness set 40 volatile"),
+            Cmd::Brightness {
+                pct: Some(40),
+                volatile: true
+            }
+        ));
+        assert!(matches!(
+            cmd("brightness 40"),
+            Cmd::Brightness {
+                pct: Some(40),
+                volatile: false
+            }
+        ));
+        assert!(matches!(
+            cmd("brightness"),
+            Cmd::Brightness { pct: None, .. }
+        ));
+        let Cmd::Dpi(a) = cmd("dpi") else { panic!() };
         assert!(a.value.is_none() && a.action.is_none());
-        let Cmd::Dpi(a) = parse(&["dpi", "1600", "--y", "800", "--volatile"])
-            .unwrap()
-            .cmd
-            .unwrap()
-        else {
+        let Cmd::Dpi(a) = cmd("dpi set 1600 800 volatile") else {
             panic!()
         };
         assert_eq!((a.value, a.y, a.volatile), (Some(1600), Some(800), true));
-        let Cmd::Dpi(a) = parse(&["dpi", "stages", "400", "800", "1600", "--active", "2"])
-            .unwrap()
-            .cmd
-            .unwrap()
-        else {
+        let Cmd::Dpi(a) = cmd("dpi 1600") else {
             panic!()
         };
-        let Some(DpiCmd::Stages {
-            values,
-            active,
-            volatile,
-        }) = a.action
-        else {
-            panic!()
+        assert_eq!((a.value, a.y, a.volatile), (Some(1600), None, false));
+    }
+
+    #[test]
+    fn dpi_stages_forms() {
+        let stages = |line: &str| {
+            let Cmd::Dpi(a) = cmd(line) else { panic!() };
+            let Some(DpiCmd::Stages {
+                values,
+                active,
+                volatile,
+            }) = a.action
+            else {
+                panic!()
+            };
+            (values, active, volatile)
         };
-        assert_eq!((values, active, volatile), (vec![400, 800, 1600], 2, false));
-        assert!(parse(&["dpi", "50"]).is_err(), "below the floor");
-        assert!(parse(&["dpi", "45001"]).is_err(), "above the ceiling");
-        assert!(
-            parse(&["dpi", "40000"]).is_ok(),
-            "the writer's range, not a narrower one"
+        assert_eq!(stages("dpi stages"), (vec![], 1, false));
+        assert_eq!(
+            stages("dpi stages set 400 800 1600 active 2"),
+            (vec![400, 800, 1600], 2, false)
         );
+        assert_eq!(
+            stages("dpi stages 400 800 volatile"),
+            (vec![400, 800], 1, true)
+        );
+        assert!(err("dpi stages set").message.contains("1 to 5"));
         assert!(
-            parse(&["dpi", "stages", "100", "200", "300", "400", "500", "600"]).is_err(),
-            "at most 5 stages"
+            err("dpi stages set 100 200 300 400 500 600")
+                .message
+                .contains("1 to 5")
+        );
+        assert!(err("dpi stages set 400 active").message.contains("active"));
+        assert!(
+            err("dpi stages set 400 active 1 2")
+                .message
+                .contains("active")
         );
     }
 
     #[test]
-    fn brightness_polling_and_light() {
-        assert!(parse(&["brightness", "101"]).is_err());
-        let Cmd::Brightness { pct, volatile } = parse(&["brightness", "40", "--volatile"])
-            .unwrap()
-            .cmd
-            .unwrap()
+    fn value_ranges_are_checked_with_plain_words() {
+        assert_eq!(
+            err("dpi set 50").message,
+            "'50' is not valid for DPI: must be between 100 and 45000."
+        );
+        assert!(err("dpi set 45001").message.contains("must be between"));
+        assert!(
+            p("dpi set 40000").is_ok(),
+            "the writer's range, not a narrower one"
+        );
+        assert!(
+            err("dpi set abc")
+                .message
+                .contains("expected a whole number")
+        );
+        assert!(err("brightness set 101").message.contains("0 and 100"));
+        assert!(err("polling set 1.5").message.contains("whole number"));
+        assert!(err("bind slot 6").message.contains("0 and 5"));
+        assert!(err("dpi set").message.contains("takes X"));
+        assert!(err("dpi set 1 2 3").message.contains("got 3 words"));
+    }
+
+    #[test]
+    fn light_forms() {
+        assert!(matches!(cmd("light"), Cmd::Light { action: None }));
+        let Cmd::Light {
+            action: Some(LightCmd::Static { colour, volatile }),
+        } = cmd("light static ff8800 volatile")
         else {
             panic!()
         };
-        assert_eq!((pct, volatile), (Some(40), true));
-        let Cmd::Polling { hz } = parse(&["polling", "500"]).unwrap().cmd.unwrap() else {
-            panic!()
-        };
-        assert_eq!(hz, Some(500));
-        let Cmd::Light { action: None } = parse(&["light"]).unwrap().cmd.unwrap() else {
-            panic!()
-        };
+        assert_eq!((colour.as_str(), volatile), ("ff8800", true));
         let Cmd::Light {
             action: Some(LightCmd::Keys { assigns, base, .. }),
-        } = parse(&["light", "keys", "1=red", "2=00f", "--base", "black"])
-            .unwrap()
-            .cmd
-            .unwrap()
+        } = cmd("light keys 1=red 2=00f base black")
         else {
             panic!()
         };
         assert_eq!((assigns.len(), base.as_deref()), (2, Some("black")));
-        assert!(parse(&["light", "keys"]).is_err());
-        let Cmd::Light {
-            action:
-                Some(LightCmd::Look {
-                    action: Some(LookCmd::Save { name, colour, keys }),
-                }),
-        } = parse(&[
-            "light", "look", "save", "warm", "--colour", "ff8000", "--key", "3=fff",
-        ])
-        .unwrap()
-        .cmd
-        .unwrap()
+        assert!(err("light keys").message.contains("takes KEY=COLOUR"));
+        assert!(err("light keys red").message.contains("is not KEY=COLOUR"));
+        assert!(err("light keys 1=red base").message.contains("base"));
+        let look = |line: &str| {
+            let Cmd::Light {
+                action: Some(LightCmd::Look { action: Some(a) }),
+            } = cmd(line)
+            else {
+                panic!("{line}")
+            };
+            a
+        };
+        assert!(matches!(look("light look"), LookCmd::List));
+        assert!(matches!(look("light look warm"), LookCmd::Show { name } if name == "warm"));
+        assert!(matches!(
+            look("light look delete warm"),
+            LookCmd::Delete { .. }
+        ));
+        assert!(matches!(
+            look("light look apply warm volatile"),
+            LookCmd::Apply { volatile: true, .. }
+        ));
+        let LookCmd::Save { name, colour, keys } =
+            look("light look save warm colour ff8000 key 3=fff key 4=red")
         else {
             panic!()
         };
         assert_eq!(
             (name.as_str(), colour.as_deref(), keys),
-            ("warm", Some("ff8000"), vec!["3=fff".to_string()])
+            (
+                "warm",
+                Some("ff8000"),
+                vec!["3=fff".to_string(), "4=red".to_string()]
+            )
         );
+        assert!(
+            err("light look save warm colour")
+                .message
+                .contains("needs a value")
+        );
+        assert!(
+            err("light look save warm shade red")
+                .message
+                .contains("unknown word")
+        );
+        assert!(err("light look save").message.contains("takes NAME"));
     }
 
     #[test]
-    fn bind_and_profile_forms() {
+    fn bind_forms() {
+        assert!(matches!(cmd("bind"), Cmd::Bind { action: None }));
+        assert!(matches!(
+            cmd("bind slot 2"),
+            Cmd::Bind {
+                action: Some(BindCmd::List { slot: 2 })
+            }
+        ));
         let Cmd::Bind {
             action:
                 Some(BindCmd::Set {
@@ -422,41 +1256,43 @@ mod tests {
                     persist,
                     allow_unverified,
                 }),
-        } = parse(&["bind", "set", "0x4b", "key:ctrl+s"])
-            .unwrap()
-            .cmd
-            .unwrap()
+        } = cmd("bind set 0x4b key:ctrl+s persist unverified")
         else {
             panic!()
         };
         assert_eq!(
             (button, output.as_str(), persist, allow_unverified),
-            (Button(0x4b), "key:ctrl+s", false, false)
+            (Button(0x4b), "key:ctrl+s", true, true)
         );
-        assert!(parse(&["bind", "set", "999", "a"]).is_err());
-        assert!(
-            parse(&["bind", "clear"]).is_err(),
-            "needs a button or --all"
-        );
-        assert!(parse(&["bind", "clear", "5", "--all"]).is_err());
+        assert!(matches!(
+            cmd("bind clear all persist"),
+            Cmd::Bind {
+                action: Some(BindCmd::Clear {
+                    all: true,
+                    persist: true,
+                    ..
+                })
+            }
+        ));
         let Cmd::Bind {
             action: Some(BindCmd::Clear { button, all, .. }),
-        } = parse(&["bind", "clear", "--all"]).unwrap().cmd.unwrap()
+        } = cmd("bind clear 5")
         else {
             panic!()
         };
-        assert_eq!((button, all), (None, true));
-        let Cmd::Bind {
-            action: Some(BindCmd::List { slot }),
-        } = parse(&["bind", "list", "--slot", "2"])
-            .unwrap()
-            .cmd
-            .unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(slot, 2);
-        assert!(parse(&["bind", "list", "--slot", "6"]).is_err());
+        assert_eq!((button, all), (Some(Button(5)), false));
+        assert!(err("bind set 999 a").message.contains("button"));
+        assert!(err("bind set 5").message.contains("BUTTON and OUTPUT"));
+        assert!(err("bind clear").message.contains("BUTTON"));
+    }
+
+    #[test]
+    fn profile_forms() {
+        assert!(matches!(cmd("profile"), Cmd::Profile { action: None }));
+        assert!(matches!(
+            cmd("profile work"),
+            Cmd::Profile { action: Some(ProfileCmd::Show { name }) } if name == "work"
+        ));
         let Cmd::Profile {
             action:
                 Some(ProfileCmd::Apply {
@@ -465,25 +1301,139 @@ mod tests {
                     persist,
                     allow_unverified,
                 }),
-        } = parse(&["profile", "apply", "work", "--persist"])
-            .unwrap()
-            .cmd
-            .unwrap()
+        } = cmd("profile apply work persist unverified")
         else {
             panic!()
         };
         assert_eq!(
             (name.as_str(), volatile, persist, allow_unverified),
-            ("work", false, true, false)
+            ("work", false, true, true)
         );
-        assert!(parse(&["profile", "apply", "work", "--persist", "--volatile"]).is_err());
+        assert!(
+            err("profile apply work persist volatile")
+                .message
+                .contains("exclude")
+        );
+        assert!(matches!(
+            cmd("profile save work look warm persist"),
+            Cmd::Profile {
+                action: Some(ProfileCmd::Save { persist: true, look: Some(l), .. })
+            } if l == "warm"
+        ));
+        assert!(matches!(
+            cmd("profile delete work"),
+            Cmd::Profile {
+                action: Some(ProfileCmd::Delete { .. })
+            }
+        ));
         let Cmd::Profile {
             action: Some(ProfileCmd::Diff { a, b }),
-        } = parse(&["profile", "diff", "a"]).unwrap().cmd.unwrap()
+        } = cmd("profile diff a b")
         else {
             panic!()
         };
-        assert_eq!((a.as_str(), b), ("a", None));
+        assert_eq!((a.as_str(), b.as_deref()), ("a", Some("b")));
+        assert!(matches!(
+            cmd("profile backup"),
+            Cmd::Profile {
+                action: Some(ProfileCmd::Backup)
+            }
+        ));
+        // a profile may be named like a modifier word: it is only a modifier after the arguments
+        assert!(matches!(
+            cmd("profile apply dry"),
+            Cmd::Profile { action: Some(ProfileCmd::Apply { name, .. }) } if name == "dry"
+        ));
+        assert!(err("profile apply").message.contains("takes NAME"));
+        assert!(err("profile diff").message.contains("got 0 words"));
+    }
+
+    #[test]
+    fn setup_adopt_and_catalogue() {
+        assert!(matches!(
+            cmd("setup"),
+            Cmd::Setup(SetupArgs { adopt: false })
+        ));
+        assert!(matches!(
+            cmd("setup adopt"),
+            Cmd::Setup(SetupArgs { adopt: true })
+        ));
+        assert!(matches!(
+            cmd("adopt dry"),
+            Cmd::Adopt(AdoptArgs { dry_run: true })
+        ));
+        assert!(matches!(
+            cmd("adopt"),
+            Cmd::Adopt(AdoptArgs { dry_run: false })
+        ));
+        assert!(matches!(cmd("catalogue"), Cmd::Catalogue { topic: None }));
+        assert!(matches!(
+            cmd("catalogue keys"),
+            Cmd::Catalogue {
+                topic: Some(Topic::Keys)
+            }
+        ));
+        assert!(tip("catalogue colour").contains("did you mean 'colours'"));
+    }
+
+    #[test]
+    fn modifiers_must_apply_to_the_verb() {
+        let e = err("polling set 500 volatile");
+        assert!(
+            e.message
+                .contains("'volatile' does not apply to `neuron2 polling set`"),
+            "{e:?}"
+        );
+        assert!(e.tip.unwrap().contains("neuron2 polling help"));
+        assert!(err("battery persist").message.contains("does not apply"));
+        assert!(
+            err("bind set 5 a volatile")
+                .message
+                .contains("does not apply")
+        );
+        assert!(err("dpi dry").message.contains("does not apply"));
+        assert!(p("bind set 5 a persist unverified safe").is_ok());
+    }
+
+    #[test]
+    fn there_is_no_show_or_list_verb() {
+        for line in [
+            "polling show",
+            "light show",
+            "info show",
+            "dpi show",
+            "bind list",
+            "profile show work",
+            "profile list",
+            "light look list",
+            "dpi stages show",
+            "light look list",
+            "light look show warm",
+        ] {
+            let e = err(line);
+            assert!(
+                e.message.contains("unknown word") || e.message.contains("takes"),
+                "{line}: {e:?}"
+            );
+        }
+        let t = tip("polling show");
+        assert!(
+            t.contains("no `show` verb") && t.contains("`neuron2 polling`"),
+            "{t}"
+        );
+        assert!(tip("bind list").contains("no `list` verb"));
+        assert!(tip("light show").contains("neuron2 light"));
+    }
+
+    #[test]
+    fn typos_suggest_the_closest_verb_or_command() {
+        assert!(tip("polling sett 500").contains("did you mean 'set'?"));
+        assert!(tip("profile aply work").contains("help"));
+        assert!(tip("bind clar 5").contains("did you mean 'clear'?"));
+        assert!(tip("batery").contains("did you mean 'battery'?"));
+        assert!(tip("zzzzzz").contains("neuron2 help"));
+        assert!(err("batery").message.contains("unknown command 'batery'"));
+        assert!(tip("dpi sett 5").contains("did you mean 'set'?"));
     }
 
     #[test]
@@ -506,27 +1456,28 @@ mod tests {
             "pads",
             "rumble",
         ] {
-            assert!(parse(&[gone]).is_err(), "{gone} must not exist");
+            assert!(p(gone).is_err(), "{gone} must not exist");
         }
     }
 
     #[test]
-    fn catalogue_topic_is_validated() {
-        let Cmd::Catalogue { topic } = parse(&["catalogue", "keys"]).unwrap().cmd.unwrap() else {
-            panic!()
-        };
-        assert_eq!(topic, Some(Topic::Keys));
-        assert!(parse(&["catalogue", "nope"]).is_err());
+    fn list_is_not_a_command_the_overview_shows_devices() {
+        let e = err("list");
+        assert_eq!(e.message, "unknown command 'list'");
+        assert!(
+            e.tip
+                .unwrap()
+                .contains("bare `neuron2` shows the connected devices")
+        );
     }
 
     #[test]
-    fn typos_get_a_suggestion_in_the_error() {
-        let Err(e) = parse(&["batery"]) else {
-            panic!("a typo must not parse")
-        };
-        let text = crate::tips::format_usage_error(&e);
-        assert!(text.starts_with("error: "), "{text}");
-        assert!(text.contains("battery"), "{text}");
-        assert!(text.contains("tip:"), "{text}");
+    fn extra_words_after_a_bare_command_are_unknown() {
+        assert!(
+            err("battery extra")
+                .message
+                .contains("unknown word 'extra'")
+        );
+        assert!(err("info 5").message.contains("unknown word"));
     }
 }

@@ -22,8 +22,8 @@ There is no `n2-cli-support`: `--json` output helpers and error-tip handling are
   `cargo clippy --workspace --all-targets` is currently clean; keep it so.
 - `panic = "unwind"` in all release profiles.
 - No license headers on source files (project decision); do not add or port them.
-- Third-party deps: clap, serde, serde_json, toml (parse+display), windows-sys (cfg windows only,
-  n2-fs and n2-transport), libc (Linux hidraw only, in n2-transport). Add nothing else.
+- Third-party deps: serde, serde_json, toml (parse+display), windows-sys (cfg windows only,
+  n2-fs, n2-transport and n2-cli), libc (Linux hidraw only, in n2-transport). Add nothing else.
 - Tests never touch hardware: n2-transport denies hardware under `cfg(test)`; downstream crates get the
   same by dev-depending on `n2-testkit` and installing a bus with `n2_testkit::lock()` + `bus(..)`.
   Downstream test crates compile n2-transport WITHOUT `cfg(test)`, so call
@@ -279,10 +279,10 @@ device gaps/failed writes become `skipped` entries and the rest still go.
 
 ## n2-cli layout (D, additive note)
 
-`neuron2` is a thin shell over the crates above; it adds no protocol logic. Modules: `cli` (clap grammar),
+`neuron2` is a thin shell over the crates above; it adds no protocol logic. Modules: `cli` (the hand-written word grammar) and `help` (the verb/modifier vocabulary it checks and `help` renders),
 `cmd/{device,dpi,polling,battery,brightness,light,bind,profile,setup}` (one per command group, each
-returns an `out::Out` = JSON document + human text), `out` (`--json` contract, tables), `tips` (the
-error `tip:` handler and clap usage-error rewriting), `spec` (colour/pid/output parsing and the
+returns an `out::Out` = a sequence of tables), `out` (the table output contract), `table` (the box-drawing renderer), `tips` (the
+error `tip:` handler), `spec` (colour/pid/output parsing and the
 catalogue), reads go straight to `n2_device::read` (the CLI `reading` module is gone, D7). Device selection is `Registry::resolve` in
 n2-device (the CLI's own `session` module was folded into it, REFACTOR_PLAN D10). Command reference: `docs/CLI.md`. Tests drive the real
 grammar against a phantom Naga (`testing`, `e2e`).

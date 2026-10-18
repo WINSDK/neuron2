@@ -1,10 +1,8 @@
 //! Bare `neuron2`: what is connected, how it is set, and what the command line can do.
 
-use crate::cli::Cli;
 use crate::cmd::Ctx;
 use crate::out::{Out, pid_hex};
 use crate::table::Table;
-use clap::CommandFactory as _;
 use n2_data::Capability;
 use n2_device::read;
 
@@ -21,6 +19,7 @@ pub fn run(ctx: &Ctx<'_>) -> Out {
     let mut notes = Vec::new();
     let mut devices = Table::new(&[
         "NAME",
+        "CODENAME",
         "PID",
         "CONNECTION",
         "DPI",
@@ -30,7 +29,7 @@ pub fn run(ctx: &Ctx<'_>) -> Out {
         "PROFILE",
     ])
     .title("connected devices")
-    .truncate(7)
+    .truncate(8)
     .when_empty("No recognized Razer devices found.");
     let profile = n2_settings::active().unwrap_or_else(|| "-".to_string());
     match ctx.reg.connected() {
@@ -38,6 +37,7 @@ pub fn run(ctx: &Ctx<'_>) -> Out {
             for c in &found {
                 let mut row = vec![
                     c.def.name.clone(),
+                    c.def.codename.clone(),
                     pid_hex(c.info.pid),
                     c.mode_name().unwrap_or("?").to_string(),
                 ];
@@ -94,24 +94,7 @@ pub fn run(ctx: &Ctx<'_>) -> Out {
     }
     out.notes("notes", &notes);
 
-    let mut commands = Table::new(&["COMMAND", "DESCRIPTION"]).title("commands");
-    for s in Cli::command().get_subcommands() {
-        if s.get_name() == "help" {
-            continue;
-        }
-        commands.push([
-            s.get_name().to_string(),
-            s.get_about().map(ToString::to_string).unwrap_or_default(),
-        ]);
-    }
-    out.push(commands);
-    out.notes(
-        "more",
-        &[
-            "neuron2 <command> --help: a command's options".to_string(),
-            "neuron2 --help: the global flags (--safe, --pid)".to_string(),
-        ],
-    );
+    out.push(crate::help::commands_table());
     out
 }
 
@@ -135,10 +118,10 @@ mod tests {
         .ascii();
         assert!(s.contains("connected devices"), "{s}");
         assert!(
-            s.contains("| Razer Naga V2 Pro | 00a7 | wired      | 800 | 1000 Hz | 50%"),
+            s.contains("| Razer Naga V2 Pro | Aria     | 00a7 | wired      | 800 | 1000 Hz | 50%"),
             "{s}"
         );
-        for c in ["list", "dpi", "bind", "profile", "light", "catalogue"] {
+        for c in ["battery", "dpi", "bind", "profile", "light", "catalogue"] {
             assert!(s.contains(&format!("| {c} ")), "{c}: {s}");
         }
         assert!(!s.contains("| help "), "{s}");

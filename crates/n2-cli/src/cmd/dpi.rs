@@ -28,9 +28,6 @@ fn pair(x: u16, y: u16) -> String {
 
 fn active(ctx: &Ctx<'_>, value: Option<u16>, y: Option<u16>, volatile: bool) -> Result<Out> {
     let Some(x) = value else {
-        if y.is_some() {
-            bail!("--y needs a horizontal DPI value too: `neuron2 dpi 1600 --y 800`");
-        }
         let d = ctx
             .reg
             .resolve(ctx.pid, Need::Cap(Capability::Dpi), Intent::Read)?;
@@ -59,7 +56,7 @@ fn active(ctx: &Ctx<'_>, value: Option<u16>, y: Option<u16>, volatile: bool) -> 
 pub fn validate_active(active: u8, count: usize) -> Result<()> {
     if active < 1 || usize::from(active) > count {
         bail!(
-            "--active {active} is out of range: there {} only {count} stage{} (use 1..={count})",
+            "active {active} is out of range: there {} only {count} stage{} (use 1..={count})",
             if count == 1 { "is" } else { "are" },
             if count == 1 { "" } else { "s" }
         );

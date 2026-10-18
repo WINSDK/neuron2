@@ -3,10 +3,7 @@
 //! Shared fixtures for tests: the built-in Naga definition (trimmed to one button), a phantom
 //! device that behaves like it, and a command runner.
 
-use crate::cli::Cli;
-use crate::cmd::{Ctx, dispatch};
 use crate::out::Out;
-use clap::Parser as _;
 use n2_data::DeviceDef;
 use n2_device::{Registry, builtin_def};
 use n2_testkit::MockDevice;
@@ -63,18 +60,11 @@ pub fn naga_phantom() -> MockDevice {
     m
 }
 
-/// Parse `args` like the real command line, run the command against `reg` and render it the way
-/// `main` does, with ASCII borders and no width limit so assertions are stable.
-#[allow(dead_code)]
-pub fn run_text(reg: &Registry, args: &[&str]) -> anyhow::Result<String> {
-    run_cmd(reg, args).map(|o| o.ascii())
-}
-
-/// Parse `args` like the real command line and run the command against `reg`.
+/// Parse `args` like the real command line and run them against `reg`, exactly as `main` does.
 pub fn run_cmd(reg: &Registry, args: &[&str]) -> anyhow::Result<Out> {
-    let cli = Cli::try_parse_from(std::iter::once("neuron2").chain(args.iter().copied()))
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    dispatch(cli.cmd, &Ctx { reg, pid: cli.pid })
+    let words: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+    let parsed = crate::cli::parse(&words).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    crate::cmd::run_parsed(parsed, reg)
 }
 
 pub use n2_testkit::TempDir;

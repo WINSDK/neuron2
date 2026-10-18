@@ -1,136 +1,197 @@
 # neuron2 command reference
 
 `neuron2` configures a Razer device and leaves the result in the device. There is no daemon: every
-command opens the device, does one job, and exits.
+command opens the device, does one job, and exits. Everything it prints is a table.
+
+## The grammar
 
 ```
-neuron2 [--safe] [--pid <hex>] [command]
+neuron2 [command] [verb or name] [arguments...] [modifier words...]
 ```
 
-| Flag | Meaning |
-| --- | --- |
-| `--safe` | Read-only: every device write is refused (`writes are paused (--safe)`). |
-| `--pid <hex>` | Act on the device with this pid (`00a8`, `0xA8`) when several are connected. |
+No dashes, no flags: everything is a word. The bare command shows state, a verb changes
+something, `help` explains. `neuron2 help` lists the commands and the modifier words;
+`neuron2 <command> help` lists that command's verbs, arguments, modifiers and examples.
+(`-h` and `--help` print the same help; they are a courtesy and not part of the grammar.)
 
-The flags work before or after the command. Reads take the first matching device; **writes refuse to
-guess** and stop with `several devices match` until `--pid` picks one.
+- `neuron2` alone is the overview: the connected devices with their DPI, polling, brightness,
+  battery and last applied profile, then the commands.
+- A bare command shows the current state (`neuron2 polling`, `neuron2 bind`, `neuron2 profile`).
+  There is no `show` and no `list` verb; asking for one is an error that points at the bare command.
+- Every bare command and every change ends with a `next` table of copy-pasteable command lines.
+- A number can stand in for `set`: `neuron2 polling 1000` is `neuron2 polling set 1000`.
 
-Exit codes: `0` success, `1` the command failed (message and `tip:` on stderr), `2` the command line
-was not understood.
+### Modifier words
+
+They go after the arguments, in any order.
+
+| Word | Meaning | Applies to |
+| --- | --- | --- |
+| `safe` | read-only: every device write is refused (`writes are paused`) | any command |
+| `on PID` | act on the device with this pid (`00a8`, `0xA8`) when several are connected | any command |
+| `volatile` | session only: do not write onboard memory | `dpi set`, `dpi stages set`, `brightness set`, `light static`, `light keys`, `light look apply`, `profile apply` |
+| `persist` | store onboard (buttons: not hardware-proven; profiles: flash when applied) | `bind set`, `bind clear`, `profile apply`, `profile save` |
+| `unverified` | also write encodings that are not hardware-verified (mouse and DPI-step binds) | `bind set`, `profile apply` |
+| `dry` | show what would be written, write nothing | `adopt` |
+| `all` | print everything; do not cut tall output to the terminal height | any command |
+
+A modifier a verb does not take is a usage error before anything is sent. Reads take the first
+matching device; **writes refuse to guess** and stop with `several devices match` until `on PID`
+picks one. A name equal to a modifier word (a profile called `dry`) works as long as it is an
+argument rather than a trailing word.
+
+Exit codes: `0` success, `1` the command failed (`error:` and `tip:` on stderr), `2` the command
+line was not understood (same style on stderr; unknown words suggest the closest verb or command).
+
+## Output
+
+Every result is a sequence of tables. On a terminal they are rounded Unicode boxes (`╭─┬─╮`); when
+stdout is a pipe or file, or `NO_COLOR` is set, or `TERM=dumb`, they are plain ASCII (`+---+`), so
+scripts never see box glyphs. `NEURON2_TABLE=unicode|ascii` overrides the guess. Errors are never
+tables; they go to stderr.
+
+Tables are fitted to the terminal width: the console window width on Windows, else `COLUMNS`,
+else 100 on a terminal (piped output is not wrapped unless `COLUMNS` says so). Wide tables shrink
+their widest columns first and wrap text at word boundaries; below 40 columns each row becomes a
+`HEADER: value` block.
+
+When stdout is a terminal and the output is taller than the window (height minus two lines, from
+the console or `LINES`), the bottom stays on screen: the tallest tables lose their top rows to one
+`… N more rows (add: all)` row, titles and headers stay, and the `next` table is never cut. Add
+`all` to print everything. A pipe always gets everything.
 
 ## Writes: what "verified" means
 
-Every write goes through `n2_device::WriteGate`: take custody (device mode), write the volatile plane,
-read it back and compare, then (unless `--volatile`) write the onboard plane and compare again. The
-commands report the value they read back, never the value they were asked for:
+Every write goes through `n2_device::WriteGate`: take custody (device mode), write the volatile
+plane, read it back and compare, then (unless `volatile`) write the onboard plane and compare
+again. A write prints one row per field: what it was, what was asked, what the device holds now,
+and `verified` or `MISMATCH`:
 
 ```
-$ neuron2 dpi 1600
-DPI -> 1600 x 1600  [verified]
+$ neuron2 dpi set 1600
+╭──────────────────────────────────────────────────────────╮
+│ DPI (onboard)                                            │
+├───────┬───────────┬─────────────┬─────────────┬──────────┤
+│ FIELD │ WAS       │ REQUESTED   │ NOW         │ RESULT   │
+├───────┼───────────┼─────────────┼─────────────┼──────────┤
+│ dpi   │ 800 x 800 │ 1600 x 1600 │ 1600 x 1600 │ verified │
+╰───────┴───────────┴─────────────┴─────────────┴──────────╯
+
+╭────────────────────────────────────────────────────────╮
+│ next                                                   │
+├──────────────────┬─────────────────────────────────────┤
+│ COMMAND          │ WHAT IT DOES                        │
+├──────────────────┼─────────────────────────────────────┤
+│ neuron2 dpi      │ see the current state               │
+│ neuron2 dpi help │ verbs, arguments and modifier words │
+╰──────────────────┴─────────────────────────────────────╯
 ```
 
-A mismatch is reported as `MISMATCH` (and the gate raises `VERIFY FAILED` when the device does not
-hold the value). Bad input (a DPI of 50, polling at 750 Hz, a stage that is not in the list) is
-rejected **before** anything is sent. Stores: writes default to onboard; `--volatile` keeps them to
-the session. Buttons are the exception, see [bind](#bind).
+Bad input (a DPI of 50, polling at 750 Hz, a stage that is not in the list) is rejected **before**
+anything is sent. Writes default to onboard; `volatile` keeps them to the session. Buttons are the
+exception, see [bind](#bind).
 
 ## Devices
 
-### `list`
-Recognized devices, and unrecognized Razer control pipes (`new device ...: run neuron2 adopt`).
+### `neuron2`
+The overview described above.
 
 ### `info`
-Firmware, device mode, DPI, polling, brightness, battery and the capability list of one device. A
-reading is attempted only if the device definition declares it. With several devices connected
-`info` shows the first and says `(1 of 2 devices; --pid to pick)`.
+Firmware, device mode, DPI, polling, brightness and battery of one device, then a capabilities
+table (capability, read, set; ✓ / – on a Unicode terminal, yes / - in ASCII). A reading is
+attempted only if the device definition declares it. With several devices `info` shows the first
+and says `1 of 2 (add `on <pid>` to pick)`.
 
 ### `discover`
-Every Razer HID interface on the bus (read-only), whether it is a control pipe, and whether a
-definition covers it. 
+Every Razer HID interface on the bus (read-only), whether it is a control pipe, and which definition
+covers it.
 
-### `adopt [--dry-run]`
+### `adopt [dry]`
 Probes unknown Razer control pipes (getters only) and writes `devices/auto/razer-<pid>.toml`, plain
-config you can edit. Existing files are never overwritten. `--dry-run` prints the definition it
-would write. 
+config you can edit. Existing files are never overwritten. `dry` prints the definition it would
+write. New unrecognized devices also appear under the overview and `setup`.
 
 ### `battery`
-A level and charging-state table.
+Level and charging state.
 
-### `setup [--adopt]`
+### `setup [adopt]`
 Creates the data directories, lists hardware, tests that each recognized device can be opened (and
-says how to fix access if not), and with `--adopt` learns unknown devices.
+says how to fix access if not), and with `adopt` learns unknown devices.
 
 ## Settings
 
-### `dpi [VALUE] [--y Y] [--volatile]`
-No value reads. `VALUE` is 100 to 45000 (the same range profiles accept); `--y` sets a different vertical DPI.
+### `dpi`, `dpi set X [Y]`
+The bare command reads. `X` is 100 to 45000 (the same range profiles accept); `Y` sets a different
+vertical DPI. Modifier: `volatile`.
 
-### `dpi stages [VALUES...] [--active N] [--volatile]`
-The list the DPI button cycles through (1 to 5 values). No values reads. `--active` counts from 1 and
-must be in the list. 
+### `dpi stages`, `dpi stages set VALUES... [active N]`
+The list the DPI button cycles through (1 to 5 values). `active` counts from 1 and must be in the
+list. Modifier: `volatile`.
 
-### `polling [HZ]`
+### `polling`, `polling set HZ`
 125, 250, 500, 1000, and 2000/4000/8000 on devices with the hi-res command. A rate the device does
 not take is an error, never snapped.
 
-### `brightness [PCT] [--volatile]`
-0 to 100. (verified allows one rounding step: the device
-stores 0..255).
+### `brightness`, `brightness set PCT`
+0 to 100 (verified allows one rounding step: the device stores 0..255). Modifier: `volatile`.
 
 ## Lighting
 
-### `light` / `light show`
-The lighting protocol, LED count, brightness, the key names of the matching layout and the saved looks.
+### `light`
+The lighting protocol, LED count, brightness, the key names of the matching layout and the saved
+looks.
 
-### `light static <COLOUR> [--volatile]`
+### `light static COLOUR`
 Whole-device colour: hex (`ff8000`, `#f80`) or a name (`neuron2 catalogue colours`).
 
-### `light keys <KEY=COLOUR>... [--base COLOUR] [--volatile]`
+### `light keys KEY=COLOUR... [base COLOUR]`
 A per-key map. `KEY` is an LED index (`row * cols + col`) or a key name from the device's layout
-(`esc`, `w`). `--base` paints every other key. Per-key maps are volatile and need a device with a
+(`esc`, `w`). `base` paints every other key. Per-key maps are volatile and need a device with a
 custom-frame command.
 
-### `light look list | show NAME | save NAME [--colour C] [--key K=C]... | delete NAME | apply NAME [--volatile]`
-Saved looks, one `<name>.toml` per look under the data directory's `looks/`. A look that cannot be
-stored onboard (legacy boards, per-key maps) is applied to the session and the output says so
-(`"persist": false` against `"requested_persist": true`).
+### `light look`, `light look NAME`, `light look save NAME [colour C] [key K=C]...`, `light look delete NAME`, `light look apply NAME`
+Saved looks, one `<name>.toml` per look under the data directory's `looks/`. The bare `look` lists
+them, `look NAME` shows one. A look that cannot be stored onboard (legacy boards, per-key maps) is
+applied to the session and the output says so.
 
 ## bind
 
 Buttons are the ids in the device definition (decimal, or hex with `0x`). Outputs are `ctrl+s` /
 `key:ctrl+s`, `mouse:back`, `dpi:cycle` (`neuron2 catalogue`).
 
-### `bind list [--slot N]`
-Each listed button's current function read from the device (slot 0 is the live profile).
+### `bind`, `bind slot N`
+Each listed button's current function read from the device (slot 0, the default, is the live
+profile; 1 to 5 are the onboard slots).
 
-### `bind set <BUTTON> <OUTPUT> [--persist] [--allow-unverified]`
+### `bind set BUTTON OUTPUT`
 Writes the button function and reads it back. Only keyboard encodings are confirmed on hardware;
-`mouse:` and `dpi:` binds are refused unless `--allow-unverified`. Buttons are written to the live
-profile by default; `--persist` asks the writer to store them onboard, which is **not hardware-proven**
-(see "Known limits").
+`mouse:` and `dpi:` binds are refused unless `unverified`. Buttons are written to the live profile
+by default; `persist` asks the writer to store them onboard, which is **not hardware-proven** (see
+"Known limits").
 
-### `bind clear <BUTTON> | --all [--persist]`
-Back to the factory function.
+### `bind clear BUTTON`, `bind clear all`
+Back to the factory function. Modifier: `persist`.
 
 ## Profiles
 
-A profile is a named bundle (DPI, stages, polling, brightness, a look, bindings, `persist`) stored as
+A profile is a named bundle (DPI, stages, polling, brightness, a look, bindings, persist) stored as
 `profiles/<name>.toml`.
 
 | Command | Does |
 | --- | --- |
-| `profile list` | Saved profiles, `*` marks the last applied. |
-| `profile show NAME` | The profile as TOML, plus load warnings. |
-| `profile apply NAME [--volatile\|--persist] [--allow-unverified]` | Write every set field; fields are independent, a field the device lacks or refuses is reported under `skipped` and the rest still go. Binding writes are preceded by a backup of the button table. |
-| `profile save NAME [--look NAME] [--persist]` | Capture the device's settings (DPI, stages, polling, brightness, bindings): the live session plane, or with `--persist` the onboard plane (what survives a replug), which also marks the profile to flash when applied. Lighting cannot be read back, so add a saved look with `--look`. |
+| `profile` | Saved profiles, `*` marks the last applied. |
+| `profile NAME` | One profile, field by field, plus load warnings. |
+| `profile apply NAME [volatile\|persist] [unverified]` | Write every set field; fields are independent, a field the device lacks or refuses is reported as skipped and the rest still go. Binding writes are preceded by a backup of the button table. |
+| `profile save NAME [look NAME] [persist]` | Capture the device's settings (DPI, stages, polling, brightness, bindings): the live session plane, or with `persist` the onboard plane (what survives a replug), which also marks the profile to flash when applied. Lighting cannot be read back, so add a saved look with `look`. |
 | `profile delete NAME` | Delete. |
 | `profile diff A [B]` | Field-level differences between two profiles, or A against the connected device (read on the plane A targets: onboard when A persists, live otherwise). |
 | `profile backup` | Write each connected device's settings and button table under `backups/`. |
 
-`profile apply` 
+A profile with out-of-range values is rejected before any write. A profile named like a verb
+(`apply`, `save`, ...) cannot be shown by `profile NAME`; pick another name.
 
 ## catalogue [keys|modifiers|mouse|dpi|colours]
-Everything the command line can name.
+Everything the command line can name, one table per topic.
 
 ## Data directory
 
@@ -152,13 +213,24 @@ Razer Synapse or other HID tools if `setup` reports `cannot open`.
 
 ## Errors and tips
 
-Failures print `error: <what>` and, when there is a known next step, `tip: <what to do>`:
+Failures print `error: <what>` and, when there is a known next step, `tip: <what to do>`, on
+stderr:
 
 ```
-$ neuron2 --safe dpi 1600
-error: writes are paused (--safe)
-tip: drop --safe to let this command write to the device
+$ neuron2 dpi set 1600 safe
+error: writes are paused (`safe`)
+tip: drop `safe` to let this command write to the device
 ```
+
+An unknown word names the closest verb or command:
+
+```
+$ neuron2 polling sett 500
+error: unknown word 'sett' for `neuron2 polling`
+tip: did you mean 'set'? see `neuron2 polling help`
+```
+
+Old-style options are rejected with the word to use instead (`--volatile` is `volatile`).
 
 ## What is not here
 
@@ -169,9 +241,11 @@ a firmware button function written into the device, or it does not exist.
 ## Known limits
 
 - Mouse-button and DPI-step button records follow the documented category layout but are not
-  hardware-confirmed, hence `--allow-unverified`.
-- Button `--persist` goes through the same direct-profile write as the volatile path; whether it
+  hardware-confirmed, hence `unverified`.
+- Button `persist` goes through the same direct-profile write as the volatile path; whether it
   survives a replug on a given device is unproven.
 - Per-key lighting maps are volatile only, and only on devices with a custom-frame command.
 - Lighting colours cannot be read back, so captured profiles carry no look.
 - `adopt` needs a device that answers the Razer getters; its output is a best-effort definition.
+- Library error messages still spell the old flag names; the command line rewrites them to the
+  modifier words.

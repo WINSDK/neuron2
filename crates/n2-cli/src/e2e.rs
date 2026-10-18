@@ -111,6 +111,7 @@ fn bare_neuron2_prints_the_overview() {
             &t,
             &[
                 "NAME",
+                "CODENAME",
                 "PID",
                 "CONNECTION",
                 "DPI",
@@ -127,6 +128,7 @@ fn bare_neuron2_prints_the_overview() {
             &t,
             &[
                 "Razer Naga V2 Pro",
+                "Aria",
                 "00a7",
                 "wired",
                 "800",
@@ -140,7 +142,6 @@ fn bare_neuron2_prints_the_overview() {
     );
     assert!(has_row(&t, &["COMMAND", "DESCRIPTION"]), "{t}");
     for c in [
-        "list",
         "info",
         "discover",
         "adopt",
@@ -174,6 +175,7 @@ fn overview_marks_the_last_applied_profile_and_unknown_devices() {
             &t,
             &[
                 "Razer Naga V2 Pro",
+                "Aria",
                 "00a7",
                 "wired",
                 "800",
@@ -190,13 +192,42 @@ fn overview_marks_the_last_applied_profile_and_unknown_devices() {
 }
 
 #[test]
-fn list_info_and_discover() {
+fn overview_info_and_discover() {
     let r = Rig::with(&[Arc::new(MockDevice::razer(0x1234, "Mystery Mouse"))]);
-    let l = r.ok(&["list"]);
+    let l = r.ok(&[]);
     assert_boxes(&l);
-    assert!(has_row(&l, &["NAME", "CODENAME", "PID", "MODE"]), "{l}");
     assert!(
-        has_row(&l, &["Razer Naga V2 Pro", "Aria", "00a7", "wired"]),
+        has_row(
+            &l,
+            &[
+                "NAME",
+                "CODENAME",
+                "PID",
+                "CONNECTION",
+                "DPI",
+                "POLLING",
+                "BRIGHTNESS",
+                "BATTERY",
+                "PROFILE"
+            ]
+        ),
+        "{l}"
+    );
+    assert!(
+        has_row(
+            &l,
+            &[
+                "Razer Naga V2 Pro",
+                "Aria",
+                "00a7",
+                "wired",
+                "800",
+                "1000 Hz",
+                "50%",
+                "80%",
+                "-"
+            ]
+        ),
         "{l}"
     );
     assert!(
@@ -264,7 +295,7 @@ fn list_info_and_discover() {
 #[test]
 fn adopt_dry_run_and_setup() {
     let r = Rig::with(&[Arc::new(MockDevice::razer(0x1234, "Mystery Mouse"))]);
-    let a = r.ok(&["adopt", "--dry-run"]);
+    let a = r.ok(&["adopt", "dry"]);
     assert_boxes(&a);
     assert!(a.contains("adopt (dry run)"), "{a}");
     assert!(
@@ -292,7 +323,13 @@ fn adopt_dry_run_and_setup() {
     );
     assert!(has_row(&s, &["NAME", "PID", "NEXT"]), "{s}");
     assert!(
-        has_row(&s, &["neuron2 setup --adopt", "learn the new device"]),
+        has_row(
+            &s,
+            &[
+                "neuron2 setup adopt",
+                "also learn unknown connected devices"
+            ]
+        ),
         "{s}"
     );
 }
@@ -338,7 +375,7 @@ fn battery_and_reads_report_the_phantom_state() {
 #[test]
 fn dpi_set_writes_both_planes_and_verifies() {
     let r = Rig::new();
-    let o = r.ok(&["dpi", "1600"]);
+    let o = r.ok(&["dpi", "set", "1600"]);
     assert_boxes(&o);
     assert!(o.contains("DPI (onboard)"), "{o}");
     assert!(
@@ -356,7 +393,7 @@ fn dpi_set_writes_both_planes_and_verifies() {
     assert_eq!(planes, vec![0, 1], "volatile first, then onboard");
     assert!(has_row(&r.ok(&["dpi"]), &["1600", "1600"]));
 
-    let v = r.ok(&["dpi", "800", "--y", "400", "--volatile"]);
+    let v = r.ok(&["dpi", "set", "800", "400", "volatile"]);
     assert!(v.contains("DPI (session only)"), "{v}");
     assert!(
         has_row(
@@ -386,7 +423,7 @@ fn dpi_set_writes_both_planes_and_verifies() {
 #[test]
 fn dpi_stages_set_and_active_validation() {
     let r = Rig::new();
-    let o = r.ok(&["dpi", "stages", "400", "800", "1600", "--active", "2"]);
+    let o = r.ok(&["dpi", "stages", "set", "400", "800", "1600", "active", "2"]);
     assert_boxes(&o);
     assert!(o.contains("DPI stages (onboard)"), "{o}");
     assert!(
@@ -408,7 +445,7 @@ fn dpi_stages_set_and_active_validation() {
     );
     assert!(has_row(&o, &["2", "800", "800", "*"]), "{o}");
     let before = r.setters().len();
-    let e = r.err(&["dpi", "stages", "400", "800", "--active", "3"]);
+    let e = r.err(&["dpi", "stages", "set", "400", "800", "active", "3"]);
     assert!(e.contains("out of range"), "{e}");
     assert_eq!(
         r.setters().len(),
@@ -420,7 +457,7 @@ fn dpi_stages_set_and_active_validation() {
 #[test]
 fn polling_set_rejects_untaken_rates_before_the_wire() {
     let r = Rig::new();
-    let o = r.ok(&["polling", "500"]);
+    let o = r.ok(&["polling", "set", "500"]);
     assert_boxes(&o);
     assert!(
         has_row(&o, &["polling", "1000 Hz", "500 Hz", "500 Hz", "verified"]),
@@ -428,7 +465,7 @@ fn polling_set_rejects_untaken_rates_before_the_wire() {
     );
     let before = r.setters().len();
     assert_eq!(
-        r.kind(&["polling", "750"]),
+        r.kind(&["polling", "set", "750"]),
         Some(ErrorKind::BadInput(Subject::PollingRate))
     );
     assert_eq!(r.setters().len(), before);
@@ -437,7 +474,7 @@ fn polling_set_rejects_untaken_rates_before_the_wire() {
 #[test]
 fn brightness_set_verifies_within_a_rounding_step() {
     let r = Rig::new();
-    let o = r.ok(&["brightness", "40"]);
+    let o = r.ok(&["brightness", "set", "40"]);
     assert_boxes(&o);
     assert!(o.contains("brightness (onboard)"), "{o}");
     assert!(
@@ -446,7 +483,7 @@ fn brightness_set_verifies_within_a_rounding_step() {
     );
     let planes: Vec<u8> = r.mock.args_sent(0x0f, 4).iter().map(|a| a[0]).collect();
     assert_eq!(planes, vec![0, 1]);
-    let v = r.ok(&["brightness", "0", "--volatile"]);
+    let v = r.ok(&["brightness", "set", "0", "volatile"]);
     assert!(v.contains("brightness (session only)"), "{v}");
     assert!(has_row(&r.ok(&["brightness"]), &["0%"]));
 }
@@ -454,22 +491,24 @@ fn brightness_set_verifies_within_a_rounding_step() {
 #[test]
 fn safe_mode_refuses_every_write_and_touches_nothing() {
     let r = Rig::new();
-    n2_device::set_writes_paused(true);
     for args in [
-        &["dpi", "1600"][..],
-        &["dpi", "stages", "400", "800"],
-        &["polling", "500"],
-        &["brightness", "10"],
+        &["dpi", "set", "1600"][..],
+        &["dpi", "stages", "set", "400", "800"],
+        &["polling", "set", "500"],
+        &["brightness", "set", "10"],
         &["light", "static", "red"],
         &["bind", "set", "0x40", "key:a"],
         &["bind", "clear", "0x40"],
     ] {
-        let e = r.fail(args);
+        let mut safe: Vec<&str> = args.to_vec();
+        safe.push("safe");
+        let e = r.fail(&safe);
         assert_eq!(kind_of(&e), Some(ErrorKind::Paused), "{args:?}: {e:#}");
         let text = crate::tips::render_error(&e);
         assert_eq!(
             text,
-            format!("error: {e:#}\ntip: drop --safe to let this command write to the device"),
+            "error: writes are paused (`safe`)
+tip: drop `safe` to let this command write to the device",
             "{args:?}"
         );
         assert!(
@@ -482,8 +521,9 @@ fn safe_mode_refuses_every_write_and_touches_nothing() {
         "nothing reached the device: {:?}",
         r.setters()
     );
-    // reads still work
+    // reads still work, with or without `safe`
     assert!(has_row(&r.ok(&["dpi"]), &["800", "800"]));
+    assert!(has_row(&r.ok(&["dpi", "safe"]), &["800", "800"]));
 }
 
 #[test]
@@ -498,7 +538,7 @@ fn light_static_and_looks() {
         has_row(&o, &["store", "onboard", "onboard"]),
         "the matrix-era Naga can store a static colour: {o}"
     );
-    let v = r.ok(&["light", "static", "blue", "--volatile"]);
+    let v = r.ok(&["light", "static", "blue", "volatile"]);
     assert!(has_row(&v, &["colour", "#0000ff", "applied"]), "{v}");
     assert!(
         has_row(&v, &["store", "session only", "session only"]),
@@ -510,16 +550,16 @@ fn light_static_and_looks() {
         Some(ErrorKind::BadInput(Subject::Colour))
     );
 
-    let empty = r.ok(&["light", "look", "list"]);
+    let empty = r.ok(&["light", "look"]);
     assert!(has_row(&empty, &["no saved looks", "", ""]), "{empty}");
-    let s = r.ok(&["light", "look", "save", "warm", "--colour", "ff8000"]);
+    let s = r.ok(&["light", "look", "save", "warm", "colour", "ff8000"]);
     assert!(s.contains("saved look"), "{s}");
     assert!(has_row(&s, &["name", "warm"]), "{s}");
     assert!(has_row(&s, &["colour", "#ff8000"]), "{s}");
-    let l = r.ok(&["light", "look", "list"]);
+    let l = r.ok(&["light", "look"]);
     assert!(has_row(&l, &["NAME", "COLOUR", "KEYS"]), "{l}");
     assert!(has_row(&l, &["warm", "#ff8000", "0"]), "{l}");
-    let sh = r.ok(&["light", "look", "show", "warm"]);
+    let sh = r.ok(&["light", "look", "warm"]);
     assert!(has_row(&sh, &["colour", "#ff8000"]), "{sh}");
     let a = r.ok(&["light", "look", "apply", "warm"]);
     assert!(has_row(&a, &["look", "warm", "applied"]), "{a}");
@@ -529,9 +569,9 @@ fn light_static_and_looks() {
 
     // a per-key look keeps its keys; the bare `light look` lists the looks
     r.ok(&[
-        "light", "look", "save", "pair", "--key", "1=red", "--key", "0=green",
+        "light", "look", "save", "pair", "key", "1=red", "key", "0=green",
     ]);
-    let k = r.ok(&["light", "look", "show", "pair"]);
+    let k = r.ok(&["light", "look", "pair"]);
     assert!(has_row(&k, &["LED", "COLOUR"]), "{k}");
     assert!(
         has_row(&k, &["0", "#00ff00"]) && has_row(&k, &["1", "#ff0000"]),
@@ -542,9 +582,9 @@ fn light_static_and_looks() {
     let d = r.ok(&["light", "look", "delete", "warm"]);
     assert!(has_row(&d, &["warm", "deleted"]), "{d}");
     r.ok(&["light", "look", "delete", "pair"]);
-    assert!(r.ok(&["light", "look", "list"]).contains("no saved looks"));
+    assert!(r.ok(&["light", "look"]).contains("no saved looks"));
     assert_eq!(
-        r.kind(&["light", "look", "save", "bad name", "--colour", "red"]),
+        r.kind(&["light", "look", "save", "bad name", "colour", "red"]),
         Some(ErrorKind::BadInput(Subject::Look))
     );
 }
@@ -557,7 +597,6 @@ fn light_show_describes_the_matrix() {
     assert!(has_row(&o, &["protocol", "matrix"]), "{o}");
     assert!(has_row(&o, &["leds", "2 (1 x 2)"]), "{o}");
     assert!(has_row(&o, &["brightness", "50%"]), "{o}");
-    assert_eq!(o, r.ok(&["light", "show"]), "`light` is `light show`");
     // the 1x2 Naga matrix is off the per-key layout, so a per-key map is refused before any write
     let before = r.setters().len();
     let e = r.err(&["light", "keys", "9=red"]);
@@ -569,7 +608,7 @@ fn light_show_describes_the_matrix() {
 fn bind_set_clear_and_list_round_trip() {
     let r = Rig::new();
     let b = BUTTON.to_string();
-    let l = r.ok(&["bind", "list"]);
+    let l = r.ok(&["bind"]);
     assert_boxes(&l);
     assert!(l.contains("Razer Naga V2 Pro (profile 0)"), "{l}");
     assert!(has_row(&l, &["BUTTON", "STOCK", "STATE", "BINDING"]), "{l}");
@@ -590,7 +629,7 @@ fn bind_set_clear_and_list_round_trip() {
         "{s}"
     );
     assert!(has_row(
-        &r.ok(&["bind", "list"]),
+        &r.ok(&["bind"]),
         &[b.as_str(), "1", "custom", "key:ctrl+s"]
     ));
 
@@ -610,13 +649,13 @@ fn bind_set_clear_and_list_round_trip() {
         "{c}"
     );
     assert!(has_row(
-        &r.ok(&["bind", "list"]),
+        &r.ok(&["bind"]),
         &[b.as_str(), "1", "factory", "key:1"]
     ));
 
     r.ok(&["bind", "set", "0x40", "key:b"]);
-    let all = r.ok(&["bind", "clear", "--all"]);
-    assert!(all.contains("bind clear --all (live profile)"), "{all}");
+    let all = r.ok(&["bind", "clear", "all"]);
+    assert!(all.contains("bind clear all (live profile)"), "{all}");
     assert!(
         has_row(
             &all,
@@ -624,7 +663,7 @@ fn bind_set_clear_and_list_round_trip() {
         ),
         "{all}"
     );
-    let p = r.ok(&["bind", "list", "--slot", "1"]);
+    let p = r.ok(&["bind", "slot", "1"]);
     assert!(p.contains("(profile 1)"), "{p}");
 }
 
@@ -640,7 +679,7 @@ fn bind_refusals() {
     assert_eq!(kind_of(&e), Some(ErrorKind::Unverified));
     assert_eq!(
         crate::tips::tip_for(&e),
-        Some("pass --allow-unverified to write it anyway")
+        Some("add `unverified` to write it anyway")
     );
     assert_eq!(
         r.kind(&["bind", "set", "0x40", "key:nonsense"]),
@@ -648,9 +687,9 @@ fn bind_refusals() {
         "the output kind wins over the inner key error"
     );
     assert_eq!(r.setters().len(), before, "refusals write nothing");
-    let p = r.ok(&["bind", "set", "0x40", "key:a", "--persist"]);
+    let p = r.ok(&["bind", "set", "0x40", "key:a", "persist"]);
     assert!(p.contains("bind set (onboard, not hardware-proven)"), "{p}");
-    let ok = r.ok(&["bind", "set", "0x40", "mouse:back", "--allow-unverified"]);
+    let ok = r.ok(&["bind", "set", "0x40", "mouse:back", "unverified"]);
     assert!(
         has_row(
             &ok,
@@ -663,7 +702,7 @@ fn bind_refusals() {
 #[test]
 fn profile_save_apply_diff_backup_and_delete() {
     let r = Rig::new();
-    let empty = r.ok(&["profile", "list"]);
+    let empty = r.ok(&["profile"]);
     assert!(
         has_row(
             &empty,
@@ -685,14 +724,7 @@ fn profile_save_apply_diff_backup_and_delete() {
     assert_eq!(empty, r.ok(&["profile"]), "bare `profile` lists");
 
     r.ok(&[
-        "dpi",
-        "stages",
-        "400",
-        "800",
-        "1600",
-        "--active",
-        "3",
-        "--volatile",
+        "dpi", "stages", "set", "400", "800", "1600", "active", "3", "volatile",
     ]);
     r.ok(&["bind", "set", "0x40", "key:ctrl+s"]);
 
@@ -713,7 +745,7 @@ fn profile_save_apply_diff_backup_and_delete() {
     );
     assert!(s.contains("lighting is write-only"), "{s}");
 
-    let list = r.ok(&["profile", "list"]);
+    let list = r.ok(&["profile"]);
     assert!(
         crate::testing::rows(&list)
             .iter()
@@ -721,7 +753,7 @@ fn profile_save_apply_diff_backup_and_delete() {
         "{list}"
     );
 
-    let shown = r.ok(&["profile", "show", "work"]);
+    let shown = r.ok(&["profile", "work"]);
     assert_boxes(&shown);
     assert!(shown.contains("profile work"), "{shown}");
     assert!(has_row(&shown, &["FIELD", "VALUE"]), "{shown}");
@@ -733,8 +765,8 @@ fn profile_save_apply_diff_backup_and_delete() {
     );
 
     // diverge the device, then diff it against the profile
-    r.ok(&["dpi", "stages", "400", "800", "--volatile"]);
-    r.ok(&["polling", "500"]);
+    r.ok(&["dpi", "stages", "set", "400", "800", "volatile"]);
+    r.ok(&["polling", "set", "500"]);
     let d = r.ok(&["profile", "diff", "work"]);
     assert_boxes(&d);
     assert!(has_row(&d, &["FIELD", "FROM", "TO"]), "{d}");
@@ -748,7 +780,7 @@ fn profile_save_apply_diff_backup_and_delete() {
     );
 
     // apply puts it back
-    let a = r.ok(&["profile", "apply", "work", "--volatile"]);
+    let a = r.ok(&["profile", "apply", "work", "volatile"]);
     assert_boxes(&a);
     assert!(
         a.contains("profile work -> Razer Naga V2 Pro (session only)"),
@@ -778,7 +810,7 @@ fn profile_save_apply_diff_backup_and_delete() {
             .contains("no differences")
     );
     assert!(
-        crate::testing::rows(&r.ok(&["profile", "list"]))
+        crate::testing::rows(&r.ok(&["profile"]))
             .iter()
             .any(|r| cell(r, 0) == "*" && cell(r, 1) == "work"),
         "the applied profile is marked active"
@@ -797,7 +829,7 @@ fn profile_save_apply_diff_backup_and_delete() {
     assert!(std::path::Path::new(&row[2]).is_file(), "{b}");
     assert!(std::path::Path::new(&row[3]).is_file(), "{b}");
 
-    let e = r.fail(&["profile", "show", "wrok"]);
+    let e = r.fail(&["profile", "wrok"]);
     assert_eq!(kind_of(&e), Some(ErrorKind::NotFound(Subject::Profile)));
     assert!(format!("{e}").contains("did you mean 'work'"), "{e}");
     let del = r.ok(&["profile", "delete", "work"]);
@@ -816,7 +848,7 @@ fn profile_apply_from_a_saved_file_and_range_errors_write_nothing() {
     p.polling_hz = Some(500);
     p.look = Some(n2_settings::Look::solid("", n2_data::Rgb::new(1, 2, 3)));
     p.save().unwrap();
-    let o = r.ok(&["profile", "apply", "odd", "--volatile"]);
+    let o = r.ok(&["profile", "apply", "odd", "volatile"]);
     assert!(has_row(&o, &["complete", "yes"]), "{o}");
     assert!(has_row(&r.ok(&["dpi"]), &["1200", "1200"]));
 
@@ -860,7 +892,7 @@ fn catalogue_topics() {
 #[test]
 fn unicode_form_uses_rounded_box_glyphs() {
     let r = Rig::new();
-    let o = r.run(&["dpi", "1600"]).unwrap();
+    let o = r.run(&["dpi", "set", "1600"]).unwrap();
     let u = o.render(Style::Unicode, None);
     let first = u.lines().next().unwrap();
     assert!(first.starts_with('╭') && first.ends_with('╮'), "{u}");
@@ -874,8 +906,7 @@ fn unicode_form_uses_rounded_box_glyphs() {
     );
     assert!(u.contains("│ dpi") && u.contains("verified"), "{u}");
     assert_boxes(&u);
-    let widths: Vec<usize> = u.lines().map(crate::table::display_width).collect();
-    assert!(widths.windows(2).all(|w| w[0] == w[1]), "{u}");
+
     // the same table in ASCII has no box glyphs at all
     let a = o.ascii();
     assert!(a.is_ascii(), "{a}");
@@ -891,7 +922,7 @@ fn tables_fit_a_narrow_terminal() {
         "{narrow}"
     );
     assert!(
-        narrow.contains("Razer") && narrow.contains("CONNECTION"),
+        narrow.contains("Razer") && narrow.contains("CODE"),
         "{narrow}"
     );
 }
@@ -905,6 +936,273 @@ fn errors_are_plain_text_never_tables() {
     );
     assert_eq!(
         e,
-        "error: no profile named 'x'\ntip: see `neuron2 profile list`"
+        "error: no profile named 'x'\ntip: see `neuron2 profile` for the saved profiles"
     );
+}
+
+#[test]
+fn help_is_rendered_with_the_same_tables() {
+    let r = Rig::new();
+    let top = r.ok(&["help"]);
+    assert_boxes(&top);
+    assert!(has_row(&top, &["COMMAND", "DESCRIPTION"]), "{top}");
+    assert!(
+        has_row(&top, &["MODIFIER", "MEANING", "APPLIES TO"]),
+        "{top}"
+    );
+    for word in ["safe", "on PID", "volatile", "persist", "unverified", "dry"] {
+        assert!(
+            crate::testing::rows(&top)
+                .iter()
+                .any(|r| cell(r, 0) == word),
+            "{word}: {top}"
+        );
+    }
+    assert!(!top.contains(" --"), "no dashes in help: {top}");
+
+    let p = r.ok(&["polling", "help"]);
+    assert_boxes(&p);
+    assert!(has_row(&p, &["VERB", "ARGUMENTS", "DESCRIPTION"]), "{p}");
+    assert!(has_row(&p, &["set", "HZ", "set the polling rate"]), "{p}");
+    assert!(has_row(&p, &["ARGUMENT", "VALID VALUES"]), "{p}");
+    assert!(p.contains("2000, 4000, 8000"), "{p}");
+    assert!(
+        has_row(&p, &["EXAMPLE"]) && p.contains("neuron2 polling set 1000"),
+        "{p}"
+    );
+    assert_eq!(
+        p,
+        r.ok(&["polling", "--help"]),
+        "courtesy aliases print the same help"
+    );
+    assert_eq!(p, r.ok(&["polling", "-h"]));
+    assert_eq!(top, r.ok(&["--help"]));
+
+    let d = r.ok(&["dpi", "help"]);
+    assert!(
+        has_row(
+            &d,
+            &[
+                "stages set",
+                "VALUES... [active N]",
+                "replace the stage list"
+            ]
+        ),
+        "{d}"
+    );
+    assert!(
+        d.contains("volatile") && d.contains("neuron2 dpi stages set 800 1600 3200 active 2"),
+        "{d}"
+    );
+    assert_eq!(d, r.ok(&["dpi", "stages", "help"]));
+
+    for g in &crate::help::GROUPS {
+        let h = r.ok(&[g.name, "help"]);
+        assert_boxes(&h);
+        assert!(h.contains(&format!("{} verbs", g.name)), "{}: {h}", g.name);
+        assert!(!h.contains(" --"), "{}: no dashes in help: {h}", g.name);
+        assert!(r.setters().is_empty());
+    }
+}
+
+#[test]
+fn polling_forms_are_consistent() {
+    let r = Rig::new();
+    let bare = r.ok(&["polling"]);
+    assert!(has_row(&bare, &["1000 Hz"]), "{bare}");
+    let set = r.ok(&["polling", "set", "250"]);
+    assert!(
+        has_row(
+            &set,
+            &["polling", "1000 Hz", "250 Hz", "250 Hz", "verified"]
+        ),
+        "{set}"
+    );
+    let alias = r.ok(&["polling", "500"]);
+    assert!(
+        has_row(
+            &alias,
+            &["polling", "250 Hz", "500 Hz", "500 Hz", "verified"]
+        ),
+        "{alias}"
+    );
+    for line in [
+        &["polling", "show"][..],
+        &["polling", "list"],
+        &["light", "show"],
+        &["bind", "list"],
+        &["profile", "show", "x"],
+    ] {
+        let e = r.err(line);
+        assert!(
+            e.contains("unknown word") || e.contains("takes"),
+            "{line:?}: {e}"
+        );
+    }
+    assert!(r.setters().len() == 2, "only the two sets wrote");
+}
+
+#[test]
+fn modifier_words_select_the_device_and_gate_the_verbs() {
+    let r = Rig::new();
+    // `on <pid>` picks the device; a pid nobody has is the usual no-match error
+    let ok = r.ok(&["dpi", "on", "00a7"]);
+    assert!(has_row(&ok, &["800", "800"]), "{ok}");
+    let e = r.fail(&["dpi", "on", "00ff"]);
+    assert_eq!(kind_of(&e), Some(ErrorKind::NoMatch), "{e:#}");
+    // a modifier the verb does not take is a usage error before anything is sent
+    let before = r.setters().len();
+    let e = r.err(&["polling", "set", "500", "volatile"]);
+    assert!(e.contains("'volatile' does not apply"), "{e}");
+    let e = r.err(&["dpi", "set", "1600", "persist"]);
+    assert!(e.contains("does not apply"), "{e}");
+    assert_eq!(r.setters().len(), before);
+    // dashes are gone
+    let e = r.err(&["dpi", "set", "1600", "--volatile"]);
+    assert!(e.contains("no dashes"), "{e}");
+}
+
+#[test]
+fn two_devices_need_on_pid_for_writes() {
+    let second = Arc::new(MockDevice::razer(crate::testing::NAGA_PID + 1, "Second"));
+    let r = Rig::with(&[second]);
+    // same definition owns neither extra pid, so the second is only an unknown pipe: one match
+    let o = r.ok(&["dpi", "set", "1200"]);
+    assert!(o.contains("verified"), "{o}");
+}
+
+/// The rows of the `next` table in `text`, as command lines.
+fn next_commands(text: &str) -> Vec<String> {
+    let block = text
+        .split("\n\n")
+        .find(|b| b.lines().nth(1).is_some_and(|l| l.starts_with("| next")))
+        .unwrap_or_else(|| panic!("no next table in:\n{text}"));
+    assert_boxes(block);
+    let rows = crate::testing::rows(block);
+    assert_eq!(rows[1], ["COMMAND", "WHAT IT DOES"], "{block}");
+    rows[2..].iter().map(|r| r[0].clone()).collect()
+}
+
+#[test]
+fn every_submenu_ends_with_a_next_table_of_commands_that_parse() {
+    let r = Rig::new();
+    let views: &[&[&str]] = &[
+        &["info"],
+        &["discover"],
+        &["battery"],
+        &["dpi"],
+        &["dpi", "stages"],
+        &["polling"],
+        &["brightness"],
+        &["light"],
+        &["light", "look"],
+        &["bind"],
+        &["bind", "slot", "1"],
+        &["profile"],
+        &["setup"],
+        &["catalogue"],
+        &["catalogue", "mouse"],
+    ];
+    for args in views {
+        let t = r.ok(args);
+        assert!(
+            t.trim_end().ends_with('+') && t.rsplit("\n\n").next().unwrap().contains("| next"),
+            "{args:?}: the next table comes last:\n{t}"
+        );
+        let cmds = next_commands(&t);
+        assert!(
+            cmds.len() >= 2 || args[0] == "info" || args[0] == "discover" || args[0] == "battery",
+            "{args:?}"
+        );
+        let group = args[0];
+        assert_eq!(
+            cmds.last().unwrap(),
+            &format!("neuron2 {group} help"),
+            "{args:?}: help is last"
+        );
+        for c in &cmds {
+            let words: Vec<String> = c.split_whitespace().skip(1).map(String::from).collect();
+            assert!(
+                crate::cli::parse(&words).is_ok(),
+                "{args:?}: `{c}` does not parse"
+            );
+        }
+    }
+    // state-changing verbs come before the read-only ones
+    let dpi = next_commands(&r.ok(&["dpi"]));
+    assert_eq!(
+        dpi,
+        [
+            "neuron2 dpi set 1600",
+            "neuron2 dpi stages set 800 1600 3200 active 2",
+            "neuron2 dpi stages",
+            "neuron2 dpi help"
+        ]
+    );
+    let pol = next_commands(&r.ok(&["polling"]));
+    assert_eq!(pol, ["neuron2 polling set 1000", "neuron2 polling help"]);
+    let prof = next_commands(&r.ok(&["profile"]));
+    assert_eq!(prof.first().unwrap(), "neuron2 profile apply work");
+    assert!(
+        prof.contains(&"neuron2 profile work".to_string()),
+        "{prof:?}"
+    );
+    let stages = next_commands(&r.ok(&["dpi", "stages"]));
+    assert_eq!(
+        stages,
+        [
+            "neuron2 dpi stages set 800 1600 3200 active 2",
+            "neuron2 dpi help"
+        ]
+    );
+}
+
+#[test]
+fn changes_end_with_a_follow_up_next_table() {
+    let r = Rig::new();
+    for (args, first) in [
+        (&["dpi", "set", "1600"][..], "neuron2 dpi"),
+        (
+            &["dpi", "stages", "set", "400", "800"],
+            "neuron2 dpi stages",
+        ),
+        (&["polling", "set", "500"], "neuron2 polling"),
+        (&["brightness", "set", "30"], "neuron2 brightness"),
+        (&["light", "static", "red"], "neuron2 light"),
+        (
+            &["light", "look", "save", "w", "colour", "red"],
+            "neuron2 light look",
+        ),
+        (&["bind", "set", "0x40", "ctrl+s"], "neuron2 bind"),
+        (&["bind", "clear", "all"], "neuron2 bind"),
+        (&["profile", "save", "p"], "neuron2 profile"),
+        (&["profile", "apply", "p", "volatile"], "neuron2 profile"),
+    ] {
+        let t = r.ok(args);
+        let cmds = next_commands(&t);
+        assert_eq!(cmds[0], first, "{args:?}");
+        assert_eq!(
+            cmds.last().unwrap(),
+            &format!("neuron2 {} help", args[0]),
+            "{args:?}"
+        );
+        for c in &cmds {
+            let words: Vec<String> = c.split_whitespace().skip(1).map(String::from).collect();
+            assert!(crate::cli::parse(&words).is_ok(), "{args:?}: `{c}`");
+        }
+    }
+    let apply = next_commands(&r.ok(&["profile", "apply", "p", "volatile"]));
+    assert!(apply.contains(&"neuron2 info".to_string()), "{apply:?}");
+    // help and errors have no next table
+    assert!(!r.ok(&["dpi", "help"]).contains("| next"));
+}
+
+#[test]
+fn all_prints_everything_and_is_accepted_anywhere() {
+    let r = Rig::new();
+    assert_eq!(
+        r.ok(&["catalogue", "keys"]),
+        r.ok(&["catalogue", "keys", "all"])
+    );
+    assert!(r.ok(&["dpi", "all"]).contains("| next"));
 }

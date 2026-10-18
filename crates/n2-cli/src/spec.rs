@@ -20,7 +20,7 @@ pub fn parse_pid(s: &str) -> Result<u16> {
         .unwrap_or(t);
     match u16::from_str_radix(t, 16) {
         Ok(v) => Ok(v),
-        Err(_) => bail!("'{s}' is not a device pid; use hex, like 00a8 (see `neuron2 list`)"),
+        Err(_) => bail!("'{s}' is not a device pid; use hex, like 00a8 (see bare `neuron2`)"),
     }
 }
 
@@ -88,7 +88,7 @@ pub fn key_name(usage: u8) -> String {
 // ── catalogue ─────────────────────────────────────────────────────────────────────────────
 
 /// What `neuron2 catalogue [topic]` can list.
-#[derive(Debug, Clone, Copy, PartialEq, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Topic {
     Keys,
     Modifiers,
@@ -98,6 +98,18 @@ pub enum Topic {
 }
 
 impl Topic {
+    /// The topic called `s`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Topic> {
+        Topic::ALL.into_iter().find(|t| t.name() == s)
+    }
+
+    /// Every topic name.
+    #[must_use]
+    pub fn names() -> Vec<&'static str> {
+        Topic::ALL.iter().map(|t| t.name()).collect()
+    }
+
     const ALL: [Topic; 5] = [
         Topic::Keys,
         Topic::Modifiers,

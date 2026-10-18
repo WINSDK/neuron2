@@ -23,8 +23,11 @@ n2-wire.workspace = true
 n2-transport.workspace = true
 n2-device.workspace = true
 n2-settings.workspace = true
-clap.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
 n2-testkit.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = ["Win32_Foundation", "Win32_System_Console"]

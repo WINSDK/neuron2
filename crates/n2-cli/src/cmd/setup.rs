@@ -66,17 +66,6 @@ pub fn run(ctx: &Ctx<'_>, adopt: bool) -> Result<Out> {
             out.push(device::unknown_table(&unknown));
         }
     }
-    let mut next = Table::new(&["COMMAND", "DOES"]).title("next");
-    next.push(["neuron2 info", "show a device's settings"]);
-    next.push(["neuron2 dpi", "read or set the DPI"]);
-    next.push([
-        "neuron2 profile save <name>",
-        "capture the device's settings",
-    ]);
-    if !unknown.is_empty() && !adopt {
-        next.push(["neuron2 setup --adopt", "learn the new device"]);
-    }
-    out.push(next);
     Ok(out)
 }
 
@@ -117,6 +106,6 @@ mod tests {
             "{o}"
         );
         assert!(o.contains("| Mystery Mouse | 1234 |"), "{o}");
-        assert!(o.contains("neuron2 setup --adopt"), "{o}");
+        assert!(crate::testing::has_row(&o, &["NAME", "PID", "NEXT"]), "{o}");
     }
 }

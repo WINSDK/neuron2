@@ -77,16 +77,13 @@ fn columns_fits_the_tables_to_the_terminal() {
 #[test]
 fn profile_commands_work_against_a_run_dir() {
     let tmp = TempDir::new("bin-profile");
-    let list = neuron2(&tmp, &["profile", "list"]);
+    let list = neuron2(&tmp, &["profile"]);
     assert_eq!(list.status.code(), Some(0), "{}", err(&list));
     assert!(out(&list).contains("no saved profiles"), "{}", out(&list));
-    let bare = neuron2(&tmp, &["profile"]);
+    let bare = neuron2(&tmp, &["profile", "safe"]);
     assert_eq!(out(&bare), out(&list), "bare `profile` lists");
 
-    let look = neuron2(
-        &tmp,
-        &["light", "look", "save", "warm", "--colour", "ff8000"],
-    );
+    let look = neuron2(&tmp, &["light", "look", "save", "warm", "colour", "ff8000"]);
     assert_eq!(look.status.code(), Some(0), "{}", err(&look));
     assert!(out(&look).contains("| name   | warm"), "{}", out(&look));
 }
@@ -94,38 +91,63 @@ fn profile_commands_work_against_a_run_dir() {
 #[test]
 fn runtime_errors_go_to_stderr_with_a_tip_and_exit_1() {
     let tmp = TempDir::new("bin-error");
-    let o = neuron2(&tmp, &["profile", "show", "nope"]);
+    let o = neuron2(&tmp, &["profile", "nope"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(out(&o).is_empty(), "nothing on stdout: {}", out(&o));
     let e = err(&o);
     assert!(e.starts_with("error: "), "{e}");
-    assert!(e.contains("tip: see `neuron2 profile list`"), "{e}");
+    assert!(
+        e.contains("tip: see `neuron2 profile` for the saved profiles"),
+        "{e}"
+    );
     assert!(!e.contains('|'), "errors are not tables: {e}");
 }
 
 #[test]
-fn usage_errors_exit_2_and_json_is_gone() {
+fn usage_errors_exit_2_and_dashes_are_gone() {
     let tmp = TempDir::new("bin-usage");
-    let o = neuron2(&tmp, &["dpi", "50"]);
-    assert_eq!(o.status.code(), Some(2));
-    assert!(out(&o).is_empty());
-    assert!(err(&o).starts_with("error: "), "{}", err(&o));
-    assert!(err(&o).contains("tip:"), "{}", err(&o));
-
-    let j = neuron2(&tmp, &["--json", "catalogue"]);
-    assert_eq!(j.status.code(), Some(2));
-    assert!(err(&j).starts_with("error: "), "{}", err(&j));
-    assert!(out(&j).is_empty());
+    for (args, needle) in [
+        (&["dpi", "set", "50"][..], "must be between 100 and 45000"),
+        (&["polling", "show"], "unknown word 'show'"),
+        (&["polling", "set", "500", "--volatile"], "no dashes"),
+        (&["catalogue", "--json"], "no dashes"),
+        (&["batery"], "did you mean 'battery'"),
+    ] {
+        let o = neuron2(&tmp, args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert!(out(&o).is_empty(), "{args:?}");
+        let e = err(&o);
+        assert!(
+            e.starts_with("error: ") && e.contains("tip:"),
+            "{args:?}: {e}"
+        );
+        assert!(e.contains(needle), "{args:?}: {e}");
+    }
 }
 
 #[test]
-fn explicit_help_still_prints_help() {
+fn help_prints_tables_and_needs_no_device() {
     let tmp = TempDir::new("bin-help");
-    for args in [&["--help"][..], &["bind", "--help"], &["profile", "--help"]] {
+    for args in [
+        &["help"][..],
+        &["polling", "help"],
+        &["dpi", "help"],
+        &["bind", "help"],
+        &["profile", "help"],
+        &["polling", "--help"],
+        &["--help"],
+        &["-h"],
+    ] {
         let o = neuron2(&tmp, args);
-        assert_eq!(o.status.code(), Some(0), "{args:?}");
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
         let text = out(&o);
-        assert!(text.contains("Usage:"), "{args:?}: {text}");
-        assert!(!text.contains("--json"), "{args:?}: {text}");
+        assert!(text.starts_with("+-"), "{args:?}: {text}");
+        assert!(text.contains("| MODIFIER"), "{args:?}: {text}");
+        assert!(!text.contains("Usage:"), "{args:?}: clap is gone");
     }
+    let p = out(&neuron2(&tmp, &["polling", "help"]));
+    assert!(
+        p.contains("| VERB") && p.contains("neuron2 polling set 1000"),
+        "{p}"
+    );
 }

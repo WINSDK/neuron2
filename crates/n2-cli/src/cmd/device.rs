@@ -1,4 +1,4 @@
-//! `list`, `info`, `discover`, `adopt`: which devices are there and what do they say about
+//! `info`, `discover`, `adopt`: which devices are there and what do they say about
 //! themselves. Everything here is read-only except `adopt`, which writes plain config files.
 
 use crate::cmd::Ctx;
@@ -9,27 +9,6 @@ use n2_data::{Capability, DeviceDef};
 use n2_device::read;
 use n2_device::synth::{self, SynthCtx};
 use n2_device::{Device, RAZER_VID, is_razer_control_pipe};
-
-pub fn list(ctx: &Ctx<'_>) -> Result<Out> {
-    let found = ctx.reg.connected()?;
-    let unknown = ctx.reg.unknown()?;
-    let mut devices = Table::new(&["NAME", "CODENAME", "PID", "MODE"])
-        .title("devices")
-        .when_empty("No recognized Razer devices found.");
-    for c in &found {
-        devices.push([
-            c.def.name.clone(),
-            c.def.codename.clone(),
-            pid_hex(c.info.pid),
-            c.mode_name().unwrap_or("?").to_string(),
-        ]);
-    }
-    let mut out = Out::one(devices);
-    if !unknown.is_empty() {
-        out.push(unknown_table(&unknown));
-    }
-    Ok(out)
-}
 
 /// Unrecognized Razer control pipes, with the command that learns them.
 pub fn unknown_table(unknown: &[(n2_transport::HidDeviceInfo, String)]) -> Table {
@@ -58,7 +37,7 @@ pub fn describe(d: &Device, pos: usize, total: usize) -> Out {
     if total > 1 {
         t.push([
             "device".to_string(),
-            format!("{pos} of {total} (--pid to pick)"),
+            format!("{pos} of {total} (add `on <pid>` to pick)"),
         ]);
     }
     if d.def.has_command("firmware_version")
@@ -241,7 +220,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn list_and_discover_over_the_phantom_bus() {
+    fn discover_over_the_phantom_bus() {
         let _l = n2_testkit::lock();
         let reg = Registry::from_defs(vec![naga_def()]);
         let _g = n2_testkit::bus(&[
@@ -252,16 +231,6 @@ mod tests {
             reg: &reg,
             pid: None,
         };
-
-        let l = list(&ctx).unwrap().ascii();
-        assert!(
-            l.contains("| Razer Naga V2 Pro | Aria     | 00a7 | wired |"),
-            "{l}"
-        );
-        assert!(
-            l.contains("| Mystery Mouse | 1234 | run `neuron2 adopt` to learn it"),
-            "{l}"
-        );
 
         let d = discover(&ctx).unwrap().ascii();
         assert!(d.contains("| PID  | PRODUCT"), "{d}");

@@ -1,46 +1,34 @@
-<!--
--->
-
 # neuron2
 
-A CLI-only, onboard-only, finely split derivative of Neuron: control Razer devices from the
-command line and keep every setting in the device own memory. No daemon, no GUI, no scripting.
+Derivative of [neuron](https://github.com/worflor/neuron) by worflor
 
-What it does: DPI and DPI stages, polling rate, brightness, static lighting / saved looks /
-per-key maps, and onboard button binds (a button -> a key, a mouse button, or a DPI step), all
-bundled into named profiles. Windows (native HID) and Linux (hidraw).
+Control Razer devices from the command line and keep every setting in the device own
+memory.
 
-## Layout
+## Original project
 
-8 crates under `crates/`, dependencies pointing strictly downward:
-
-```
-n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes) -> n2-settings -> n2-cli
-n2-testkit (dev only)
-```
-
-See `docs/INTERFACES.md` for the frozen cross-crate interfaces.
+neuron2 is derived from [worflor/neuron](https://github.com/worflor/neuron). The protocol
+knowledge, device definitions and much of the code originate there. neuron2 keeps only the CLI
+and splits it into smaller crates with fewer dependencies.
 
 ## Usage
 
 ```
-neuron2 list                        # what is connected
+neuron2                             # overview: devices and commands
 neuron2 info                        # firmware, DPI, polling, brightness, battery
-neuron2 dpi 1600                    # set, read back, verify
-neuron2 dpi stages 400 800 1600 --active 2
-neuron2 polling 500
-neuron2 brightness 40
+neuron2 dpi                         # bare command = current state
+neuron2 dpi set 1600                # set, read back, verify
+neuron2 dpi stages set 400 800 1600 active 2
+neuron2 polling set 500
+neuron2 brightness set 40
 neuron2 light static ff8000
-neuron2 light look save warm --colour ff8000
+neuron2 light look save warm colour ff8000
 neuron2 bind set 0x40 ctrl+s        # button -> key, written to the device
 neuron2 profile save work           # capture the device into a profile
 neuron2 profile apply work
-neuron2                            # overview: devices and commands
-neuron2 --safe dpi 1600             # read-only: refuses the write
+neuron2 polling help                # verbs, arguments, modifier words, examples
+neuron2 dpi set 1600 safe           # read-only: refuses the write
 ```
-
-Every write is verified by reading it back and the output reports what the device holds. See
-`docs/CLI.md` for the full command reference, Linux access and known limits.
 
 ## Build and test
 

@@ -1,13 +1,16 @@
 //! `neuron2`: onboard configuration for Razer devices from the command line.
 //!
-//! Layout: [`cli`] is the grammar, [`cmd`] has one module per command group, [`out`] the output
-//! contract (every result is a sequence of tables), [`table`] the box-drawing renderer, [`tips`] the error "tip:" handler, [`spec`] the text specs and
-//! catalogue. Reads are `n2_device::read`; device selection is `n2_device::Registry::resolve`.
+//! Layout: [`cli`] is the word grammar (no flags, no dashes), [`help`] the command vocabulary the
+//! parser checks and `help` renders, [`cmd`] one module per command group, [`out`] the output
+//! contract (every result is a sequence of tables), [`table`] the box-drawing renderer, [`tips`]
+//! the error "tip:" handler, [`spec`] the text specs and catalogue. Reads are `n2_device::read`;
+//! device selection is `n2_device::Registry::resolve`.
 
 mod cli;
 mod cmd;
 #[cfg(test)]
 mod e2e;
+mod help;
 mod out;
 mod spec;
 mod table;
@@ -15,44 +18,60 @@ mod table;
 mod testing;
 mod tips;
 
-use clap::Parser as _;
 use n2_device::Registry;
 use std::io::Write as _;
 use std::process::ExitCode;
 
-/// Parse, load the registry, run one command. Everything a command wants to say is in the `Out`.
-fn execute(cli: cli::Cli) -> anyhow::Result<out::Out> {
-    n2_device::set_writes_paused(cli.safe);
+/// Load the registry and run one parsed command line. Everything a command wants to say is in the
+/// `Out`.
+fn execute(parsed: cli::Parsed) -> anyhow::Result<out::Out> {
     let (reg, warnings) = Registry::load_with_warnings()?;
     for w in &warnings {
         eprintln!("warning: {w}");
     }
-    cmd::dispatch(
-        cli.cmd,
-        &cmd::Ctx {
-            reg: &reg,
-            pid: cli.pid,
-        },
-    )
+    cmd::run_parsed(parsed, &reg)
+}
+
+fn print(o: &out::Out, all: bool) {
+    // std writes UTF-8 to a Windows console as UTF-16, so the box glyphs need no code page.
+    // Tall output is cut to the terminal height only on a terminal, and never with `all`.
+    let height = if all { None } else { table::detect_height() };
+    let text = o.render_fit(table::detect_style(), table::detect_width(), height);
+    let _ = writeln!(std::io::stdout(), "{text}");
 }
 
 fn main() -> ExitCode {
-    let cli = match cli::Cli::try_parse() {
-        Ok(c) => c,
-        Err(e) if !e.use_stderr() => {
-            let _ = e.print();
-            return ExitCode::SUCCESS;
+    let mut words = Vec::new();
+    for a in std::env::args_os().skip(1) {
+        if let Ok(w) = a.into_string() {
+            words.push(w);
+        } else {
+            eprintln!("{}", out::error_text("a word is not valid text", None));
+            return ExitCode::from(2);
         }
+    }
+    let parsed = match cli::parse(&words) {
+        Ok(p) => p,
         Err(e) => {
-            eprintln!("{}", tips::format_usage_error(&e));
+            eprintln!("{}", out::error_text(&e.message, e.tip.as_deref()));
             return ExitCode::from(2);
         }
     };
+    // `neuron2 help` and `<group> help` need no registry and no device.
+    if matches!(parsed.action, cli::Action::Help(_)) {
+        let group = match parsed.action {
+            cli::Action::Help(g) => g,
+            cli::Action::Run(_) => None,
+        };
+        print(&help::help_for(group), parsed.globals.all);
+        return ExitCode::SUCCESS;
+    }
+    let all = parsed.globals.all;
     // A roomy stack: the command tree is built and walked on this thread.
     let worker = std::thread::Builder::new()
         .name("neuron2".into())
         .stack_size(16 << 20)
-        .spawn(move || execute(cli));
+        .spawn(move || execute(parsed));
     let result = match worker {
         Ok(h) => h
             .join()
@@ -61,9 +80,7 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(o) => {
-            // std writes UTF-8 to a Windows console as UTF-16, so the box glyphs need no code page.
-            let text = o.render(table::detect_style(), table::detect_width());
-            let _ = writeln!(std::io::stdout(), "{text}");
+            print(&o, all);
             ExitCode::SUCCESS
         }
         Err(e) => {

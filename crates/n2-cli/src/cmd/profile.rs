@@ -239,7 +239,7 @@ pub fn capture(d: &Device, name: &str, store: Store) -> (Profile, Vec<String>) {
     let loaded = Profile::capture(d, name, store);
     let mut notes = loaded.warnings;
     if d.def.lighting.is_some() {
-        notes.push("lighting is write-only: the device cannot report its colours; add one with --look NAME".to_string());
+        notes.push("lighting is write-only: the device cannot report its colours; add one with `look NAME`".to_string());
     }
     (loaded.profile, notes)
 }
@@ -254,7 +254,7 @@ fn save(ctx: &Ctx<'_>, name: &str, look: Option<&str>, persist: bool) -> Result<
     notes.push(if persist {
         "captured the onboard settings (what the device keeps across a replug)".to_string()
     } else {
-        "captured the live session settings; pass --persist to capture the onboard ones".to_string()
+        "captured the live session settings; add `persist` to capture the onboard ones".to_string()
     });
     if let Some(l) = look {
         p.look = Some(crate::cmd::light::load_look(l)?);

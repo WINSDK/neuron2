@@ -62,6 +62,45 @@ impl Out {
         render_all(&self.tables, style, max_width)
     }
 
+    /// Like [`Out::render`], but when `height` is known and the output is taller than the
+    /// terminal (less two lines), keep the bottom visible: the longest tables lose their top rows
+    /// to one `… N more rows (add: all)` row each. The `next` table is never cut, and title and
+    /// header rows always stay.
+    #[must_use]
+    pub fn render_fit(
+        &self,
+        style: Style,
+        max_width: Option<usize>,
+        height: Option<usize>,
+    ) -> String {
+        let Some(budget) = height.map(|h| h.saturating_sub(2)).filter(|&b| b > 0) else {
+            return self.render(style, max_width);
+        };
+        let lines = |ts: &[Table]| {
+            ts.iter()
+                .map(|t| t.render(style, max_width).lines().count())
+                .sum::<usize>()
+                + ts.len().saturating_sub(1)
+        };
+        let mut tables = self.tables.clone();
+        let mut keep: Vec<usize> = tables.iter().map(Table::row_count).collect();
+        loop {
+            let total = lines(&tables);
+            if total <= budget {
+                break;
+            }
+            let Some(i) = (0..tables.len())
+                .filter(|&i| tables[i].title_text() != Some(crate::help::NEXT_TITLE) && keep[i] > 1)
+                .max_by_key(|&i| tables[i].render(style, max_width).lines().count())
+            else {
+                break;
+            };
+            keep[i] -= (total - budget).clamp(1, keep[i] - 1);
+            tables[i] = self.tables[i].elided(keep[i]);
+        }
+        render_all(&tables, style, max_width)
+    }
+
     /// The plain ASCII rendering with no width limit: what tests assert on.
     #[cfg(test)]
     #[must_use]
@@ -201,6 +240,105 @@ mod tests {
         assert!(o.tables.is_empty());
         o.notes("notes", &["careful".to_string()]);
         assert!(o.ascii().contains("| careful |"));
+    }
+
+    fn tall() -> Out {
+        let mut big = Table::new(&["N", "WHAT"]).title("big");
+        for i in 0..60 {
+            big.push([i.to_string(), format!("row {i}")]);
+        }
+        let mut small = Table::new(&["K"]).title("small");
+        small.push(["only"]);
+        let next = crate::help::next_table(&[
+            ("neuron2 a".to_string(), "first".to_string()),
+            ("neuron2 a help".to_string(), "second".to_string()),
+        ]);
+        Out::one(big).with(small).with(next)
+    }
+
+    fn line_count(s: &str) -> usize {
+        s.lines().count()
+    }
+
+    #[test]
+    fn output_that_fits_the_height_is_unchanged() {
+        let o = tall();
+        let full = o.render(Style::Ascii, None);
+        assert_eq!(o.render_fit(Style::Ascii, None, Some(500)), full);
+        assert_eq!(
+            o.render_fit(Style::Ascii, None, None),
+            full,
+            "unknown height is unlimited"
+        );
+    }
+
+    #[test]
+    fn slightly_too_tall_cuts_only_what_is_needed() {
+        let o = tall();
+        let full = line_count(&o.render(Style::Ascii, None));
+        let s = o.render_fit(Style::Ascii, None, Some(full - 3));
+        assert!(line_count(&s) <= full - 5, "fits height - 2: {s}");
+        assert!(s.contains("more rows (add: all)"), "{s}");
+        assert!(
+            crate::testing::has_row(&s, &["59", "row 59"]),
+            "the bottom stays: {s}"
+        );
+        assert!(
+            !crate::testing::has_row(&s, &["0", "row 0"]),
+            "the top went: {s}"
+        );
+        assert!(
+            s.contains("| big") && s.contains("| WHAT"),
+            "title and header stay: {s}"
+        );
+        assert!(s.contains("| only"), "short tables are untouched: {s}");
+    }
+
+    #[test]
+    fn far_too_tall_keeps_the_next_table_whole() {
+        let o = tall();
+        let s = o.render_fit(Style::Ascii, None, Some(12));
+        let next = o.tables[2].render(Style::Ascii, None);
+        assert!(s.ends_with(&next), "next is intact and last: {s}");
+        assert!(s.contains("more rows (add: all)"), "{s}");
+        assert!(crate::testing::has_row(&s, &["59", "row 59"]), "{s}");
+        // as small as it can get: title, header, the note row and one real row
+        assert!(
+            line_count(&s) < line_count(&o.render(Style::Ascii, None)) / 2,
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn the_elision_row_reads_in_unicode_and_ascii() {
+        let o = tall();
+        let u = o.render_fit(Style::Unicode, None, Some(20));
+        assert!(
+            u.contains("… ") && u.contains("more rows (add: all)"),
+            "{u}"
+        );
+        let a = o.render_fit(Style::Ascii, None, Some(20));
+        assert!(a.is_ascii() && a.contains("... "), "{a}");
+    }
+
+    #[test]
+    fn a_pipe_or_all_gets_everything() {
+        use crate::table::height_for;
+        let o = tall();
+        let full = o.render(Style::Ascii, None);
+        // a pipe has no height, whatever LINES says
+        assert_eq!(height_for(Some("10"), false, Some(10)), None);
+        assert_eq!(
+            o.render_fit(Style::Ascii, None, height_for(Some("10"), false, None)),
+            full
+        );
+        // `all` means the caller passes no height
+        assert_eq!(o.render_fit(Style::Ascii, None, None), full);
+        // on a terminal: the console wins over LINES; LINES alone works; nothing is unlimited
+        assert_eq!(height_for(Some("30"), true, Some(40)), Some(40));
+        assert_eq!(height_for(Some("30"), true, None), Some(30));
+        assert_eq!(height_for(Some("junk"), true, None), None);
+        assert_eq!(height_for(None, true, None), None);
     }
 
     #[test]

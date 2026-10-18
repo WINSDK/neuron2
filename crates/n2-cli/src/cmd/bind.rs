@@ -207,7 +207,7 @@ fn clear_all(ctx: &Ctx<'_>, persist: bool) -> Result<Out> {
         ));
     }
     let mut out = Out::one(change_table(
-        &format!("bind clear --all ({})", where_label(persist)),
+        &format!("bind clear all ({})", where_label(persist)),
         &changes,
     ));
     if !outcome.failed.is_empty() {
