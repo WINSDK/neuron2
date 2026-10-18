@@ -7,7 +7,7 @@ use crate::out::{Out, add_line, pid_hex};
 use crate::session::{self, Intent, Need};
 use crate::tips::nearest;
 use anyhow::{Context, Result, bail};
-use n2_data::Capability;
+use n2_data::{Capability, Store};
 use n2_device::Device;
 use n2_profile::{
     ApplyOptions, Profile, ProfileEntry, ProfileStore, active, backup::Backup, backup::now_unix,
@@ -169,10 +169,10 @@ fn apply(
     ))
 }
 
-/// Read the device's current settings into a profile (n2-profile owns what is captured), with
-/// notes on anything that could not be.
-pub fn capture(d: &Device, name: &str) -> (Profile, Vec<String>) {
-    let loaded = Profile::capture(d, name);
+/// Read the device's settings on `store`'s plane into a profile (n2-profile owns what is
+/// captured), with notes on anything that could not be.
+pub fn capture(d: &Device, name: &str, store: Store) -> (Profile, Vec<String>) {
+    let loaded = Profile::capture(d, name, store);
     let mut notes = loaded.warnings;
     if d.def.lighting.is_some() {
         notes.push("lighting is write-only: the device cannot report its colours; add one with --look NAME".to_string());
@@ -185,8 +185,13 @@ fn save(ctx: &Ctx<'_>, name: &str, look: Option<&str>, persist: bool) -> Result<
         bail!("cannot save profile '{name}': {why}");
     }
     let d = one_device(ctx)?;
-    let (mut p, mut notes) = capture(&d, name);
-    p.persist = persist;
+    let store = Store::from_persist(persist);
+    let (mut p, mut notes) = capture(&d, name, store);
+    notes.push(if persist {
+        "captured the onboard settings (what the device keeps across a replug)".to_string()
+    } else {
+        "captured the live session settings; pass --persist to capture the onboard ones".to_string()
+    });
     if let Some(l) = look {
         p.look = Some(super::light::load_look(l)?);
     }
@@ -228,7 +233,11 @@ fn diff(ctx: &Ctx<'_>, a: &str, b: Option<&str>) -> Result<Out> {
     let (pa, _) = load(a)?;
     let (pb, label) = match b {
         Some(n) => (load(n)?.0, n),
-        None => (capture(&one_device(ctx)?, "device").0, "the device"),
+        // Compare against the plane the profile targets.
+        None => (
+            capture(&one_device(ctx)?, "device", Store::from_persist(pa.persist)).0,
+            "the device",
+        ),
     };
     let changes = pa.diff(&pb);
     let rows: Vec<Value> = changes
@@ -261,7 +270,11 @@ fn backup(ctx: &Ctx<'_>) -> Result<Out> {
     let mut lines = Vec::new();
     for c in &all {
         let d = c.open()?;
-        let (snapshot, notes) = capture(&d, &format!("backup-{}-{now}", pid_hex(d.pid)));
+        let (snapshot, notes) = capture(
+            &d,
+            &format!("backup-{}-{now}", pid_hex(d.pid)),
+            Store::Volatile,
+        );
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let settings_path = dir.join(format!("settings-{}-{now}.toml", pid_hex(d.pid)));
         n2_fs::atomic_write(&settings_path, migrate::render(&snapshot)?.as_bytes())

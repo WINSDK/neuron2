@@ -244,7 +244,7 @@ pub enum ProfileCmd {
         /// also record this saved look
         #[arg(long)]
         look: Option<String>,
-        /// mark the profile to flash to onboard memory when applied
+        /// capture the onboard settings (not the live ones) and flash them when applied
         #[arg(long)]
         persist: bool,
     },

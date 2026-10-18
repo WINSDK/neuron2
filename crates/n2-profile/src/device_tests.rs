@@ -97,7 +97,7 @@ fn apply_volatile_lands_everything_and_capture_reads_it_back() {
     );
     assert!(r.applied.contains(&"polling 500 Hz".to_string()), "{r}");
 
-    let got = Profile::capture(&d, "snap");
+    let got = Profile::capture(&d, "snap", Store::Volatile);
     assert!(got.warnings.is_empty(), "{:?}", got.warnings);
     let c = got.profile;
     assert_eq!(c.dpi_stages, vec![800, 1600]);
@@ -149,8 +149,20 @@ fn persist_lands_on_both_planes_and_volatile_leaves_the_onboard_plane_alone() {
         read::dpi_stages(&d, Store::Persist).unwrap().stages.len(),
         2
     );
-    // Capture reads the live plane.
-    assert_eq!(Profile::capture(&d, "snap").profile.dpi_stages, vec![400]);
+    // Capture reads the plane it is asked for, and records it.
+    let live = Profile::capture(&d, "snap", Store::Volatile).profile;
+    assert_eq!((live.dpi_stages, live.persist), (vec![400], false));
+    let onboard = Profile::capture(&d, "snap", Store::Persist);
+    // (polling was never written to this phantom, so only its read may fail)
+    assert!(
+        onboard.warnings.iter().all(|w| w.starts_with("polling")),
+        "{:?}",
+        onboard.warnings
+    );
+    let onboard = onboard.profile;
+    assert_eq!(onboard.dpi_stages, vec![800, 3200]);
+    assert_eq!((onboard.dpi, onboard.brightness), (Some(3200), Some(60)));
+    assert!(onboard.persist);
 }
 
 #[test]
@@ -329,7 +341,7 @@ fn capture_reports_unreadable_settings_instead_of_failing() {
     let _l = n2_testkit::lock();
     let m = Arc::new(MockDevice::razer(0xA7, "Naga"));
     let d = naga(&m);
-    let got = Profile::capture(&d, "none");
+    let got = Profile::capture(&d, "none", Store::Volatile);
     assert!(got.profile.is_empty());
     assert!(!got.warnings.is_empty());
 }

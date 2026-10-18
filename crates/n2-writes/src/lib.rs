@@ -327,7 +327,7 @@ impl<'a> WriteGate<'a> {
             self.spec("brightness", Some(ledger::BRIGHTNESS_GET))?;
             self.begin()?;
             for &plane in planes(store) {
-                let prefix = [plane.byte(), 0x04];
+                let prefix = [plane.byte(), read::MATRIX_BRIGHTNESS_REGION];
                 self.send(ledger::BRIGHTNESS_SET, &[prefix[0], prefix[1], level])
                     .with_context(|| {
                         format!("brightness write ({plane:?} plane) was not accepted")

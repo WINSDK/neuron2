@@ -128,9 +128,9 @@ A profile is a named bundle (DPI, stages, polling, brightness, a look, bindings,
 | `profile list` | Saved profiles, `*` marks the last applied. |
 | `profile show NAME` | The profile as TOML, plus load warnings. |
 | `profile apply NAME [--volatile\|--persist] [--allow-unverified]` | Write every set field; fields are independent, a field the device lacks or refuses is reported under `skipped` and the rest still go. Binding writes are preceded by a backup of the button table. |
-| `profile save NAME [--look NAME] [--persist]` | Capture the device's current settings (DPI, stages, polling, brightness, bindings). Lighting cannot be read back, so add a saved look with `--look`. |
+| `profile save NAME [--look NAME] [--persist]` | Capture the device's settings (DPI, stages, polling, brightness, bindings): the live session plane, or with `--persist` the onboard plane (what survives a replug), which also marks the profile to flash when applied. Lighting cannot be read back, so add a saved look with `--look`. |
 | `profile delete NAME` | Delete. |
-| `profile diff A [B]` | Field-level differences between two profiles, or A against the connected device. |
+| `profile diff A [B]` | Field-level differences between two profiles, or A against the connected device (read on the plane A targets: onboard when A persists, live otherwise). |
 | `profile backup` | Write each connected device's settings and button table under `backups/`. |
 
 `profile apply` JSON: `{"profile","device","pid","persist","applied":[..],"skipped":[{field,reason}],"backup","complete","warnings"}`.

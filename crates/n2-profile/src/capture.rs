@@ -8,17 +8,23 @@ fn warn(w: &mut Vec<String>, what: &str, e: &anyhow::Error) {
 }
 
 impl Profile {
-    /// Read the device's current DPI, DPI stages, polling rate, brightness and button bindings
-    /// into a profile. Reads are ungated. A setting the device lacks, or whose read fails, is left
-    /// unset and named in [`Loaded::warnings`]. Lighting looks cannot be read back, so `look` is
-    /// never captured. Buttons are read from the volatile direct profile (slot 0).
-    pub fn capture(device: &Device, name: &str) -> Loaded {
+    /// Read the device's DPI, DPI stages, polling rate, brightness and button bindings into a
+    /// profile. Reads are ungated. A setting the device lacks, or whose read fails, is left unset
+    /// and named in [`Loaded::warnings`]. Lighting looks cannot be read back, so `look` is never
+    /// captured.
+    ///
+    /// `store` is the plane captured, and becomes the profile's `persist`: `Persist` reads what
+    /// the device keeps onboard (what survives a replug), `Volatile` the live session state. DPI,
+    /// stages and matrix brightness are kept per plane; polling has one value; buttons are read
+    /// from the direct profile (slot 0), the one button writes land in.
+    pub fn capture(device: &Device, name: &str, store: Store) -> Loaded {
         let def = &device.def;
         let mut p = Profile::new(name);
+        p.persist = store.is_persist();
         let mut w = Vec::new();
 
         if def.supports(Capability::DpiStages) {
-            match read::dpi_stages(device, Store::Volatile) {
+            match read::dpi_stages(device, store) {
                 Ok(t) => {
                     p.dpi_stages = t.stages.iter().map(|s| s.x).collect();
                     p.dpi = t
@@ -31,7 +37,7 @@ impl Profile {
         }
         // The active stage already says what the current DPI is; read it directly only without one.
         if p.dpi.is_none() && def.supports(Capability::Dpi) {
-            match read::dpi(device) {
+            match read::dpi_in(device, store) {
                 Ok((x, _)) => p.dpi = Some(x),
                 Err(e) => warn(&mut w, "dpi", &e),
             }
@@ -50,7 +56,7 @@ impl Profile {
             }
         }
         if def.supports(Capability::Brightness) {
-            match read::brightness_percent(device) {
+            match read::brightness_percent_in(device, store) {
                 Ok(b) => p.brightness = Some(b),
                 Err(e) => warn(&mut w, "brightness", &e),
             }

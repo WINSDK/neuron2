@@ -163,10 +163,33 @@ pub fn polling_hz_hires(dev: &Device) -> Option<u32> {
     (hz > 0).then_some(hz)
 }
 
-/// Lighting brightness as a percentage (reply byte 2 is raw 0..=255).
+/// The LED region matrix-era brightness is written to and read from (the visible one).
+pub const MATRIX_BRIGHTNESS_REGION: u8 = 0x04;
+
+/// Lighting brightness as a percentage (reply byte 2 is raw 0..=255), from the getter's own
+/// arguments (the live plane on matrix devices).
 pub fn brightness_percent(dev: &Device) -> Result<u8> {
-    let a = dev.run("brightness")?;
-    Ok(((u32::from(a[2]) * 100 + 127) / 255) as u8)
+    Ok(level_to_percent(dev.run("brightness")?[2]))
+}
+
+/// Lighting brightness from `store`'s plane. Matrix devices (a top-level `set_brightness`) keep
+/// one value per plane, addressed `[varstore, region]`; a legacy board keeps a single value, so
+/// `store` does not apply there and the getter's own arguments are used.
+pub fn brightness_percent_in(dev: &Device, store: Store) -> Result<u8> {
+    if !dev.def.has_command("set_brightness") {
+        return brightness_percent(dev);
+    }
+    let a = dev.run_args("brightness", &[store.byte(), MATRIX_BRIGHTNESS_REGION])?;
+    ensure!(
+        a[0] == store.byte(),
+        "brightness read asked the {store:?} plane but the device answered varstore {:#04x}",
+        a[0]
+    );
+    Ok(level_to_percent(a[2]))
+}
+
+fn level_to_percent(level: u8) -> u8 {
+    ((u32::from(level) * 100 + 127) / 255) as u8
 }
 
 /// The onboard pool accounting (`06/8E`).

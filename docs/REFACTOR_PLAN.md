@@ -101,3 +101,7 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `MAX_DPI_STAGES` (re-exported from `read`), `LEGACY_POLLING_HZ`, `HIRES_POLLING_HZ`; profile
   range checks and the CLI (clap ranges, stage count, polling tiers) use them. CLI behaviour change
   (intended by the item): `neuron2 dpi` / `dpi stages` now accept 100..=45000 (was 100..=30000).
+- C4: done. `Profile::capture(device, name, store)` reads DPI, stages and matrix brightness
+  (new `read::brightness_percent_in`) from `store`'s plane and sets `persist` from it. CLI:
+  `profile save` captures the live plane, or the onboard plane with `--persist` (it says which in
+  a `note:` line); `profile diff A` reads the plane A targets; `profile backup` stays live.
