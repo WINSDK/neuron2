@@ -178,3 +178,12 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   backup's `to_hex/from_hex` and the CLI bind `hex` (the testkit tape copy went with S5). Output
   formats are unchanged (gate diagnostics uppercase spaced; records lowercase contiguous).
   n2-settings now depends on n2-wire.
+- D5: done except the hand-written `DeviceDef` literals. `PollPolicy::TEST` replaced the six
+  `FAST` copies; `n2_testkit::{TempDir, on_drop/OnDrop, naga_phantom/naga}` replaced the
+  `Unpause` guards (4), the `scratch`/`Tmp`/CLI `TempDir` helpers (n2-fs, n2-device registry,
+  settings looks/profiles/backup/device tests; the CLI re-exports testkit's `TempDir`) and the
+  identical stateful-Naga builders (gate tests, profile and bindings device tests). The phantom's
+  register map comes from the ledger (testkit cannot see the def). Kept: the CLI's richer
+  `naga_phantom` (seeded readings for the e2e reads), the look/widow mini-mocks, and the synthetic
+  `def()` / `full_def()` literals (they test specific minimal command sets on purpose).
+  n2-fs gained an `n2-testkit` dev-dependency (no cycle: testkit needs only wire/transport).

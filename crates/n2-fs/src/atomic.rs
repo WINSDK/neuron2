@@ -196,16 +196,10 @@ pub fn backup_degraded(path: &Path, bytes: &[u8]) {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("n2-atomic-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     #[test]
     fn first_write_then_overwrites_land() {
-        let d = scratch("over");
+        let tmp = n2_testkit::TempDir::new("over");
+        let d = tmp.path().to_path_buf();
         let p = d.join("cfg.toml");
         for i in 0..3u8 {
             atomic_write(&p, format!("v{i}").as_bytes()).unwrap();
@@ -222,7 +216,8 @@ mod tests {
 
     #[test]
     fn missing_parent_is_an_error_and_leaves_nothing() {
-        let d = scratch("noparent");
+        let tmp = n2_testkit::TempDir::new("noparent");
+        let d = tmp.path().to_path_buf();
         let p = d.join("nope").join("cfg.toml");
         assert!(atomic_write(&p, b"x").is_err());
         assert!(!p.exists());
@@ -231,7 +226,8 @@ mod tests {
 
     #[test]
     fn concurrent_writers_never_tear() {
-        let d = scratch("race");
+        let tmp = n2_testkit::TempDir::new("race");
+        let d = tmp.path().to_path_buf();
         let p = d.join("cfg");
         atomic_write(&p, &[b'a'; 4096]).unwrap();
         let handles: Vec<_> = (0..4u8)
@@ -258,7 +254,8 @@ mod tests {
 
     #[test]
     fn damaged_bytes_are_kept_once_per_content_and_slots_never_overwrite() {
-        let d = scratch("bad");
+        let tmp = n2_testkit::TempDir::new("bad");
+        let d = tmp.path().to_path_buf();
         let p = d.join("cfg.toml");
         assert_eq!(bad_path(&p, 0), d.join("cfg.toml.bad"));
         assert_eq!(bad_path(&p, 2), d.join("cfg.toml.bad.2"));

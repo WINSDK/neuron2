@@ -202,7 +202,7 @@ pub fn matches_control(def: &DeviceDef, info: &HidDeviceInfo) -> bool {
 mod tests {
     use super::*;
     use crate::registry::builtin_def;
-    use crate::testutil::{FAST, naga_over};
+    use crate::testutil::naga_over;
     use n2_testkit::MockDevice;
     use std::sync::Arc;
 
@@ -263,7 +263,7 @@ mod tests {
     fn per_command_transaction_override_is_honoured() {
         let d0 = builtin_def("blackwidow").unwrap();
         let m = Arc::new(MockDevice::razer(0x221, "k").answering(3, 0x0A, &[]));
-        let d = Device::with_transport(d0, 0x221, Box::new(m.handle())).with_poll(FAST);
+        let d = Device::with_transport(d0, 0x221, Box::new(m.handle())).with_poll(PollPolicy::TEST);
         // lighting.effect carries transaction_id 0x3F; the def default is 0xFF
         let tx = d
             .def
@@ -300,7 +300,9 @@ mod tests {
         let m = Arc::new(MockDevice::razer(0xA7, "Naga").answering(0x00, 0x81, &[1, 2]));
         let _g = n2_testkit::bus(std::slice::from_ref(&m));
         let def = builtin_def("naga").unwrap();
-        let d = Device::open(def.clone(), 0xA7).unwrap().with_poll(FAST);
+        let d = Device::open(def.clone(), 0xA7)
+            .unwrap()
+            .with_poll(PollPolicy::TEST);
         assert_eq!(d.run("firmware_version").unwrap()[..2], [1, 2]);
         assert!(d.unit.contains("vid_1532&pid_00a7"), "{}", d.unit);
         let none = Device::open(def, 0xA8).err().unwrap();

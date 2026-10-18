@@ -70,28 +70,4 @@ pub fn run_cmd(reg: &Registry, args: &[&str]) -> anyhow::Result<Out> {
     dispatch(cli.cmd, &Ctx { reg, pid: cli.pid })
 }
 
-/// A scratch directory removed on drop; pin it with `n2_fs::RunDirPin` to sandbox the data dir.
-pub struct TempDir(std::path::PathBuf);
-
-impl TempDir {
-    pub fn new(tag: &str) -> Self {
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let p = std::env::temp_dir().join(format!(
-            "n2cli-{tag}-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        ));
-        let _ = std::fs::create_dir_all(&p);
-        TempDir(p)
-    }
-
-    pub fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub use n2_testkit::TempDir;

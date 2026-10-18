@@ -202,8 +202,8 @@ mod tests {
 
     #[test]
     fn save_list_load() {
-        let dir = std::env::temp_dir().join(format!("n2-backup-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = n2_testkit::TempDir::new("backup");
+        let dir = tmp.path().join("b");
         let b = sample();
         let path = b.save_in(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();

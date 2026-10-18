@@ -10,14 +10,6 @@ use n2_testkit::MockDevice;
 use serde_json::json;
 use std::sync::Arc;
 
-/// Un-pause on drop, whatever a test does.
-struct Unpause;
-impl Drop for Unpause {
-    fn drop(&mut self) {
-        n2_device::set_writes_paused(false);
-    }
-}
-
 struct Rig {
     reg: Registry,
     mock: Arc<MockDevice>,
@@ -25,7 +17,7 @@ struct Rig {
     _pin: n2_fs::RunDirPin,
     _bus: n2_transport::BackendGuard,
     _lock: std::sync::MutexGuard<'static, ()>,
-    _unpause: Unpause,
+    _unpause: n2_testkit::OnDrop,
 }
 
 impl Rig {
@@ -42,7 +34,7 @@ impl Rig {
             _pin: pin,
             _bus: bus,
             _lock: lock,
-            _unpause: Unpause,
+            _unpause: n2_testkit::on_drop(|| n2_device::set_writes_paused(false)),
         }
     }
 

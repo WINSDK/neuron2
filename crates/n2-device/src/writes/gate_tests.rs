@@ -5,37 +5,18 @@ use crate::{PollPolicy, builtin_def};
 use n2_data::kind_of;
 use n2_testkit::MockDevice;
 use std::sync::Arc;
-use std::time::Duration;
-
-const FAST: PollPolicy = PollPolicy {
-    interval: Duration::from_millis(1),
-    polls: 24,
-    rearm_every: 12,
-};
 
 fn naga_def() -> n2_data::DeviceDef {
     builtin_def("naga").unwrap()
 }
 
 fn over(def: n2_data::DeviceDef, pid: u16, m: &Arc<MockDevice>) -> Device {
-    Device::with_transport(def, pid, Box::new(m.handle())).with_poll(FAST)
+    Device::with_transport(def, pid, Box::new(m.handle())).with_poll(PollPolicy::TEST)
 }
 
-/// A Naga whose every writable register is a stateful set/get pair (a write becomes visible to its
-/// getter), kept per plane / per button like the firmware, except hi-res polling whose getter
-/// carries the code in byte 0 (scripted per test).
+/// The testkit's stateful Naga (every writable register a set/get pair from the ledger).
 fn naga_mock() -> Arc<MockDevice> {
-    Arc::new(
-        MockDevice::razer(0xA7, "Naga")
-            .stateful_keyed((0x04, 0x05), (0x04, 0x85), 1)
-            .stateful_keyed((0x04, 0x06), (0x04, 0x86), 1)
-            .stateful((0x00, 0x05), (0x00, 0x85))
-            .stateful_keyed((0x0F, 0x04), (0x0F, 0x84), 2)
-            .stateful_keyed((0x02, 0x0C), (0x02, 0x8C), 3)
-            .stateful((0x00, 0x04), (0x00, 0x84))
-            .stateful((0x0F, 0x02), (0x0F, 0x82))
-            .answering(0x0F, 0x03, &[]),
-    )
+    n2_testkit::naga()
 }
 
 fn widow_mock() -> Arc<MockDevice> {
@@ -48,14 +29,6 @@ fn widow_mock() -> Arc<MockDevice> {
     )
 }
 
-/// Reset the global kill-switch even if a test panics.
-struct Unpause;
-impl Drop for Unpause {
-    fn drop(&mut self) {
-        set_writes_paused(false);
-    }
-}
-
 fn setters(m: &MockDevice) -> Vec<(u8, u8)> {
     m.asked()
         .into_iter()
@@ -66,7 +39,7 @@ fn setters(m: &MockDevice) -> Vec<(u8, u8)> {
 #[test]
 fn pause_blocks_construction_and_every_later_write() {
     let _l = n2_testkit::lock();
-    let _u = Unpause;
+    let _u = n2_testkit::on_drop(|| set_writes_paused(false));
     let m = naga_mock();
     let d = over(naga_def(), 0xA7, &m);
     let gate = WriteGate::new(&d).unwrap();

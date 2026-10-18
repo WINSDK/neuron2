@@ -11,48 +11,11 @@ use n2_data::{Rgb, Store};
 use n2_device::{Device, PollPolicy, builtin_def, read};
 use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
-
-const FAST: PollPolicy = PollPolicy {
-    interval: Duration::from_millis(1),
-    polls: 24,
-    rearm_every: 12,
-};
-
-struct Unpause;
-impl Drop for Unpause {
-    fn drop(&mut self) {
-        set_writes_paused(false);
-    }
-}
-
-struct Tmp(PathBuf);
-impl Tmp {
-    fn new(tag: &str) -> Tmp {
-        let p = std::env::temp_dir().join(format!("n2-prof-dev-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&p);
-        Tmp(p)
-    }
-}
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Every listed button starts on its factory record in the direct profile.
 fn mock() -> Arc<MockDevice> {
-    let mut m = MockDevice::razer(0xA7, "Naga")
-        .stateful_keyed((0x04, 0x05), (0x04, 0x85), 1)
-        .stateful_keyed((0x04, 0x06), (0x04, 0x86), 1)
-        .stateful((0x00, 0x05), (0x00, 0x85))
-        .stateful_keyed((0x0F, 0x04), (0x0F, 0x84), 2)
-        .stateful_keyed((0x02, 0x0C), (0x02, 0x8C), 3)
-        .stateful((0x00, 0x04), (0x00, 0x84))
-        .stateful((0x0F, 0x02), (0x0F, 0x82))
-        .answering(0x0F, 0x03, &[]);
+    let mut m = n2_testkit::naga_phantom();
     for b in builtin_def("naga").unwrap().buttons {
         m = m.seeding((0x02, 0x8C), &[0, b.id, 0, 2, 1, 0, b.stock_usage]);
     }
@@ -60,7 +23,8 @@ fn mock() -> Arc<MockDevice> {
 }
 
 fn naga(m: &Arc<MockDevice>) -> Device {
-    Device::with_transport(builtin_def("naga").unwrap(), 0xA7, Box::new(m.handle())).with_poll(FAST)
+    Device::with_transport(builtin_def("naga").unwrap(), 0xA7, Box::new(m.handle()))
+        .with_poll(PollPolicy::TEST)
 }
 
 fn one_bind(out: &str) -> BindingSet {
@@ -210,7 +174,7 @@ fn bad_ranges_fail_before_anything_hits_the_wire() {
 #[test]
 fn paused_writes_fail_apply() {
     let _l = n2_testkit::lock();
-    let _u = Unpause;
+    let _u = n2_testkit::on_drop(|| set_writes_paused(false));
     let m = mock();
     let d = naga(&m);
     set_writes_paused(true);
@@ -263,7 +227,7 @@ fn unverified_bindings_are_skipped_unless_allowed() {
 #[test]
 fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     let _l = n2_testkit::lock();
-    let tmp = Tmp::new("bk");
+    let tmp = n2_testkit::TempDir::new("bk");
     let m = mock();
     let d = naga(&m);
     let before = crate::bindings::record::encode("x".parse().unwrap());
@@ -275,7 +239,7 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     let mut p = Profile::new("x");
     p.bindings = Some(one_bind("ctrl+s"));
     let opts = ApplyOptions {
-        backup_dir: Some(tmp.0.clone()),
+        backup_dir: Some(tmp.path().to_path_buf()),
         ..ApplyOptions::default()
     };
     let r = p.apply(&d, &opts).unwrap();
@@ -296,9 +260,9 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
 #[test]
 fn bindings_are_not_written_when_the_backup_cannot_be_made() {
     let _l = n2_testkit::lock();
-    let tmp = Tmp::new("nobk");
-    std::fs::create_dir_all(&tmp.0).unwrap();
-    let blocker = tmp.0.join("file");
+    let tmp = n2_testkit::TempDir::new("nobk");
+    std::fs::create_dir_all(tmp.path()).unwrap();
+    let blocker = tmp.path().join("file");
     std::fs::write(&blocker, "x").unwrap(); // a file where the backup dir should be
     let m = mock();
     let d = naga(&m);

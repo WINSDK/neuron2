@@ -442,7 +442,6 @@ mod tests {
     use n2_data::{Capability, LightingProtocol};
     use n2_fs::RunDirPin;
     use n2_testkit::MockDevice;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     fn info(pid: u16, path: &str) -> HidDeviceInfo {
@@ -457,13 +456,6 @@ mod tests {
             path: n2_transport::DevicePath::from_native(path),
             product: String::new(),
         }
-    }
-
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("n2-device-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
     }
 
     #[test]
@@ -617,7 +609,8 @@ mod tests {
     #[test]
     fn user_dirs_load_in_trust_order_with_origin_and_subsumption() {
         let _l = n2_testkit::lock();
-        let root = scratch("load");
+        let tmp = n2_testkit::TempDir::new("load");
+        let root = tmp.path().to_path_buf();
         let _pin = RunDirPin::to(&root);
         let auto = root.join("devices").join("auto");
         std::fs::create_dir_all(&auto).unwrap();

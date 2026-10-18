@@ -212,24 +212,10 @@ mod tests {
 
     static PIN: Mutex<()> = Mutex::new(());
 
-    struct Tmp(PathBuf);
-    impl Tmp {
-        fn new(tag: &str) -> Tmp {
-            let p = std::env::temp_dir().join(format!("n2-profile-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&p);
-            Tmp(p)
-        }
-    }
-    impl Drop for Tmp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn save_load_list_delete() {
-        let t = Tmp::new("sld");
-        let s = ProfileStore::new(t.0.join("profiles"));
+        let t = n2_testkit::TempDir::new("sld");
+        let s = ProfileStore::new(t.path().join("profiles"));
         assert!(s.list().is_empty());
         s.save(&sample()).unwrap();
         let mut other = sample();
@@ -247,8 +233,8 @@ mod tests {
 
     #[test]
     fn names_that_collide_on_the_file_key_overwrite_one_file() {
-        let t = Tmp::new("key");
-        let s = ProfileStore::new(&t.0);
+        let t = n2_testkit::TempDir::new("key");
+        let s = ProfileStore::new(t.path());
         let mut p = sample();
         p.name = "My Game".into();
         s.save(&p).unwrap();
@@ -262,40 +248,40 @@ mod tests {
 
     #[test]
     fn unusable_names_are_refused_before_touching_disk() {
-        let t = Tmp::new("bad");
-        let s = ProfileStore::new(t.0.join("p"));
+        let t = n2_testkit::TempDir::new("bad");
+        let s = ProfileStore::new(t.path().join("p"));
         let mut p = sample();
         p.name = "CON".into();
         assert!(s.save(&p).is_err());
-        assert!(!t.0.join("p").exists());
+        assert!(!t.path().join("p").exists());
     }
 
     #[test]
     fn legacy_sidecar_is_not_a_profile_and_warns() {
-        let t = Tmp::new("side");
-        let s = ProfileStore::new(&t.0);
+        let t = n2_testkit::TempDir::new("side");
+        let s = ProfileStore::new(t.path());
         s.save(&sample()).unwrap();
-        std::fs::write(t.0.join("work.rules.toml"), "[[rule]]\n").unwrap();
+        std::fs::write(t.path().join("work.rules.toml"), "[[rule]]\n").unwrap();
         assert_eq!(s.list(), ["work"]);
         let l = s.load("work").unwrap();
         assert_eq!(l.warnings.len(), 1);
         assert!(l.warnings[0].contains("rules.toml"));
         s.delete("work").unwrap();
         assert!(
-            t.0.join("work.rules.toml").exists(),
+            t.path().join("work.rules.toml").exists(),
             "sidecar is not ours to delete"
         );
     }
 
     #[test]
     fn damaged_profile_is_kept_as_bad_and_reported_not_hidden() {
-        let t = Tmp::new("dmg");
-        let s = ProfileStore::new(&t.0);
-        std::fs::create_dir_all(&t.0).unwrap();
-        std::fs::write(t.0.join("a.toml"), "name = [").unwrap();
+        let t = n2_testkit::TempDir::new("dmg");
+        let s = ProfileStore::new(t.path());
+        std::fs::create_dir_all(t.path()).unwrap();
+        std::fs::write(t.path().join("a.toml"), "name = [").unwrap();
         s.save(&sample()).unwrap();
         assert!(s.load("a").is_err());
-        assert!(t.0.join("a.toml.bad").exists());
+        assert!(t.path().join("a.toml.bad").exists());
         let entries = s.entries();
         assert_eq!(entries.len(), 2);
         assert!(matches!(&entries[0], ProfileEntry::Broken { name, .. } if name == "a"));
@@ -307,8 +293,8 @@ mod tests {
         let _g = PIN
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let t = Tmp::new("run");
-        let _pin = n2_fs::RunDirPin::to(&t.0);
+        let t = n2_testkit::TempDir::new("run");
+        let _pin = n2_fs::RunDirPin::to(t.path());
         sample().save().unwrap();
         assert_eq!(Profile::list(), ["work"]);
         assert!(active().is_none());

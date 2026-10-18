@@ -9,26 +9,10 @@ use n2_device::{Device, PollPolicy, builtin_def};
 use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
 use std::sync::Arc;
-use std::time::Duration;
-
-const FAST: PollPolicy = PollPolicy {
-    interval: Duration::from_millis(1),
-    polls: 24,
-    rearm_every: 12,
-};
-
-struct Unpause;
-impl Drop for Unpause {
-    fn drop(&mut self) {
-        set_writes_paused(false);
-    }
-}
 
 /// Every listed button starts on its factory record in the direct profile.
 fn mock() -> Arc<MockDevice> {
-    let mut m = MockDevice::razer(0xA7, "Naga")
-        .stateful((0x00, 0x04), (0x00, 0x84))
-        .stateful_keyed((0x02, 0x0C), (0x02, 0x8C), 3);
+    let mut m = n2_testkit::naga_phantom();
     for b in builtin_def("naga").unwrap().buttons {
         m = m.seeding((0x02, 0x8C), &[0, b.id, 0, 2, 1, 0, b.stock_usage]);
     }
@@ -37,7 +21,8 @@ fn mock() -> Arc<MockDevice> {
 
 /// The curated Naga (all of its listed buttons) over the mock.
 fn naga(m: &Arc<MockDevice>) -> Device {
-    Device::with_transport(builtin_def("naga").unwrap(), 0xA7, Box::new(m.handle())).with_poll(FAST)
+    Device::with_transport(builtin_def("naga").unwrap(), 0xA7, Box::new(m.handle()))
+        .with_poll(PollPolicy::TEST)
 }
 
 fn set_of(pairs: &[(u8, &str)]) -> BindingSet {
@@ -143,7 +128,7 @@ fn a_verify_failure_is_a_failed_entry_and_the_rest_continue() {
 #[test]
 fn paused_writes_fail_the_gate_before_any_bind() {
     let _l = n2_testkit::lock();
-    let _u = Unpause;
+    let _u = n2_testkit::on_drop(|| set_writes_paused(false));
     let m = mock();
     let d = naga(&m);
     set_writes_paused(true);
@@ -226,7 +211,7 @@ fn capture_names_records_it_cannot_model() {
     );
     let mut def = builtin_def("naga").unwrap();
     def.buttons.truncate(1);
-    let d = Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(FAST);
+    let d = Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
     let (got, warnings) = BindingSet::capture(&d, 0).unwrap();
     assert!(got.is_empty());
     assert_eq!(warnings.len(), 1);

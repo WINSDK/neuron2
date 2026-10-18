@@ -37,6 +37,14 @@ impl PollPolicy {
         rearm_every: 12,
     };
 
+    /// For tests against a phantom: 1 ms grain so mock conversations do not pay the hardware
+    /// wait, still long enough (24 polls, re-armed at 12) to exercise a re-arm.
+    pub const TEST: PollPolicy = PollPolicy {
+        interval: Duration::from_millis(1),
+        polls: 24,
+        rearm_every: 12,
+    };
+
     /// 2 ms grain for latency measurement during synthesis, `polls` polls long.
     #[must_use]
     pub const fn fine(polls: u32) -> PollPolicy {
@@ -139,12 +147,6 @@ mod tests {
     use n2_testkit::{Fault, MockDevice};
     use std::sync::Arc;
 
-    const FAST: PollPolicy = PollPolicy {
-        interval: Duration::from_millis(1),
-        polls: 24,
-        rearm_every: 12,
-    };
-
     fn dev() -> Arc<MockDevice> {
         Arc::new(MockDevice::razer(0xA7, "x").answering(4, 0x85, &[0, 3, 0x20, 3, 0x20]))
     }
@@ -168,9 +170,9 @@ mod tests {
     fn success_returns_the_body_and_unsupported_is_an_error() {
         let d = dev();
         let h = d.handle();
-        let a = converse(&h, FAST, 0x1F, 4, 0x85, 7, &[]).unwrap();
+        let a = converse(&h, PollPolicy::TEST, 0x1F, 4, 0x85, 7, &[]).unwrap();
         assert_eq!(&a[..5], &[0, 3, 0x20, 3, 0x20]);
-        let e = converse(&h, FAST, 0x1F, 9, 0x99, 1, &[]).unwrap_err();
+        let e = converse(&h, PollPolicy::TEST, 0x1F, 9, 0x99, 1, &[]).unwrap_err();
         assert!(e.to_string().contains("unsupported"), "{e}");
     }
 
@@ -178,7 +180,7 @@ mod tests {
     fn read_exec_refuses_a_setter_without_touching_the_wire() {
         let d = dev();
         let h = d.handle();
-        let e = read_exec(&h, FAST, 0x1F, 4, 0x05, 7, &[]).unwrap_err();
+        let e = read_exec(&h, PollPolicy::TEST, 0x1F, 4, 0x05, 7, &[]).unwrap_err();
         assert!(e.to_string().contains("WriteGate"), "{e}");
         assert!(d.asked().is_empty());
     }
@@ -198,7 +200,7 @@ mod tests {
         // The re-arm at poll 12 re-sends the request; the silence was one-shot, so it is answered.
         let d = dev();
         d.inject(Fault::Silence);
-        let a = converse(&d.handle(), FAST, 0x1F, 4, 0x85, 7, &[]).unwrap();
+        let a = converse(&d.handle(), PollPolicy::TEST, 0x1F, 4, 0x85, 7, &[]).unwrap();
         assert_eq!(a[1], 3);
         assert_eq!(d.asked().len(), 2);
     }
@@ -208,7 +210,7 @@ mod tests {
         for fault in [Fault::CrossTalk, Fault::CrcCorrupt, Fault::ShortRead(20)] {
             let d = dev();
             d.inject(fault.clone());
-            let r = converse(&d.handle(), FAST, 0x1F, 4, 0x85, 7, &[]);
+            let r = converse(&d.handle(), PollPolicy::TEST, 0x1F, 4, 0x85, 7, &[]);
             // The one faulted conversation consumes the fault on the first send; the re-arm at
             // poll 12 then gets a clean answer, so a damaged first reply must never be returned.
             let a = r.unwrap();
@@ -224,6 +226,6 @@ mod tests {
     fn transport_errors_propagate() {
         let d = dev();
         d.inject(Fault::Blip);
-        assert!(converse(&d.handle(), FAST, 0x1F, 4, 0x85, 7, &[]).is_err());
+        assert!(converse(&d.handle(), PollPolicy::TEST, 0x1F, 4, 0x85, 7, &[]).is_err());
     }
 }

@@ -122,6 +122,9 @@ Wire lock names: `Local\neuron2-wire-<fnv>` (Windows), `$XDG_RUNTIME_DIR/neuron2
 `parroting()`, `stateful(set:(c,i), get:(c,i))` (a write becomes visible to the getter: use for read-back verify),
 `faulting(Fault)`, runtime `inject(Fault)`, `unplug()`, inspection `log()`, `asked()`, `args_sent(class,id)`,
 `handle()` (a `Transport`). `Fault::{Silence, CrossTalk, Garbage(Vec<u8>), CrcCorrupt, ShortRead(n), Yank, Blip}`.
+Shared fixtures (REFACTOR_PLAN D5): `TempDir::new(tag)` (`path()`, removed on drop), `on_drop(|| ..) -> OnDrop` (e.g. un-pause
+writes even on panic), `naga_phantom()` / `naga()` (pid 0xA7, every writable register a stateful set/get pair built from the
+ledger, plus the matrix effect and custom-frame row). n2-device has `PollPolicy::TEST` (1 ms x 24, re-arm 12) for phantoms.
 (`Tape`/`Recorder`/`TapePlayer` and `Rng` were deleted: nothing outside their own tests used them; REFACTOR_PLAN S5.)
 Typical test: `let _l = n2_testkit::lock(); let dev = Arc::new(MockDevice::razer(0xA7,"x").answering(..)); let _g = n2_testkit::bus(&[dev.clone()]);`
 The phantom's reply is a valid framed `razer_report` echoing tx/class/id/size, status 2 (or the scripted status);

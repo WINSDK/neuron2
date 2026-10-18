@@ -125,12 +125,6 @@ mod tests {
     use n2_data::kind_of;
     use n2_fs::RunDirPin;
 
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("n2-lighting-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
-    }
-
     #[test]
     fn names_are_safe_file_stems() {
         for ok in ["night", "Night-2", "a_b", "x", &"a".repeat(64)] {
@@ -158,7 +152,8 @@ mod tests {
     #[test]
     fn save_load_list_delete_round_trip() {
         let _l = n2_testkit::lock();
-        let root = scratch("store");
+        let tmp = n2_testkit::TempDir::new("store");
+        let root = tmp.path().to_path_buf();
         let _pin = RunDirPin::to(&root);
         assert_eq!(
             LookStore::default_dir().list().unwrap(),
@@ -195,7 +190,8 @@ mod tests {
     #[test]
     fn missing_damaged_and_empty_looks_are_clear_errors() {
         let _l = n2_testkit::lock();
-        let root = scratch("errs");
+        let tmp = n2_testkit::TempDir::new("errs");
+        let root = tmp.path().to_path_buf();
         let _pin = RunDirPin::to(&root);
         assert_eq!(
             kind_of(&LookStore::default_dir().load("ghost").unwrap_err()),
@@ -238,7 +234,8 @@ mod tests {
     #[test]
     fn the_file_name_wins_over_a_stale_name_field() {
         let _l = n2_testkit::lock();
-        let root = scratch("rename");
+        let tmp = n2_testkit::TempDir::new("rename");
+        let root = tmp.path().to_path_buf();
         let _pin = RunDirPin::to(&root);
         std::fs::create_dir_all(root.join("looks")).unwrap();
         std::fs::write(

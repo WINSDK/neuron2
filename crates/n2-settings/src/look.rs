@@ -216,13 +216,6 @@ mod tests {
     use n2_device::{PollPolicy, builtin_def};
     use n2_testkit::MockDevice;
     use std::sync::Arc;
-    use std::time::Duration;
-
-    const FAST: PollPolicy = PollPolicy {
-        interval: Duration::from_millis(1),
-        polls: 24,
-        rearm_every: 12,
-    };
 
     fn widow_def() -> LightingDef {
         builtin_def("blackwidow").unwrap().lighting.unwrap()
@@ -247,7 +240,7 @@ mod tests {
 
     fn naga_dev(m: &Arc<MockDevice>) -> Device {
         Device::with_transport(builtin_def("naga").unwrap(), 0xA7, Box::new(m.handle()))
-            .with_poll(FAST)
+            .with_poll(PollPolicy::TEST)
     }
 
     fn widow_dev(m: &Arc<MockDevice>) -> Device {
@@ -256,7 +249,7 @@ mod tests {
             0x221,
             Box::new(m.handle()),
         )
-        .with_poll(FAST)
+        .with_poll(PollPolicy::TEST)
     }
 
     #[test]
@@ -455,7 +448,8 @@ mod tests {
         // a device with no lighting at all
         let mut def = builtin_def("naga").unwrap();
         def.lighting = None;
-        let bare = Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(FAST);
+        let bare =
+            Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
         assert!(
             Look::solid("x", Rgb::WHITE)
                 .validate(&bare)

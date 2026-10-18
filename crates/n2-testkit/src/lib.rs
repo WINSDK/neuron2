@@ -4,12 +4,17 @@
 //!   registers, parroting firmware) with FAULT INJECTION ([`Fault`]): silence, cross-talk, garbage,
 //!   bad CRC, short reads, blips and unplugging.
 //!
+//! * [`fixtures`] - [`TempDir`], the [`on_drop`] guard and [`naga_phantom`] (the Naga's
+//!   writable registers as stateful set/get pairs from the protocol ledger).
+//!
 //! Install a phantom on the transport bus with [`bus`]; hold [`lock`] while you do, because the
 //! backend policy is process-global.
 
 pub mod device;
+pub mod fixtures;
 
 pub use device::{Fault, MockDevice, MockHandle, Plugged};
+pub use fixtures::{OnDrop, TempDir, naga, naga_phantom, on_drop};
 
 use n2_transport::BackendGuard;
 use n2_transport::mock::MockBackend;
