@@ -122,8 +122,7 @@ unknown opcodes answer status 5 (unsupported).
 
 ```rust
 pub const RAZER_VID: u16 = 0x1532; pub const RAZER_FEATURE_LEN: u16 = 91;
-pub use n2_data::{ButtonSpec, Capability, CommandSpec, ControlInterface, Custody, DefOrigin, DeviceDef, DpiStage,
-                  LightingDef, LightingProtocol, Mode, Rgb, Store};
+// n2-data types are NOT re-exported: import DeviceDef, Capability, Store, Rgb, ... from n2_data (S2).
 pub struct Registry { pub devices: Vec<DeviceDef> }
 impl Registry {
     fn load() -> Result<Self>;                          // builtins, then <run root>/devices, then devices/auto (trust order)

@@ -118,3 +118,5 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `SetterCall` and `LightReport::to_call` are `pub(crate)`; the workspace source-scan test
   `only_the_gate_calls_exec_setter` was deleted and replaced by `compile_fail` doctests that pin
   the visibility rule. The `pub use n2_device::ButtonRecord` hack went with the crate.
+- S2: done (kept n2-data, deleted the re-export). Every n2-data type is imported from `n2_data`
+  only; the one stray `n2_device::DeviceDef` import (n2-cli `session.rs`) was fixed.

@@ -11,8 +11,9 @@
 //! * [`discover`] / [`synth`] - registry-free fingerprinting and the autoprobe that synthesizes a
 //!   definition for an unknown Razer pipe.
 //!
-//! Pure data models (the definition, [`Capability`], stores and colours) live in `n2-data`; this
-//! crate holds the behaviour that uses them.
+//! Pure data models (the definition, `Capability`, stores and colours) live in `n2-data` and are
+//! imported from there (this crate does not re-export them); this crate holds the behaviour that
+//! uses them.
 
 #![forbid(unsafe_code)]
 
@@ -28,10 +29,6 @@ pub mod writes;
 mod testutil;
 
 pub use device::{Device, matches_control};
-pub use n2_data::{
-    ButtonSpec, Capability, CommandSpec, ControlInterface, Custody, DefOrigin, DeviceDef, DpiStage,
-    LightingDef, LightingProtocol, Mode, Rgb, Store,
-};
 pub use read::{ButtonRecord, DpiTable, Storage};
 pub use registry::{Connected, Registry, builtin_def, parse_def, validate_def};
 pub use wire_exec::{PollPolicy, is_setter};

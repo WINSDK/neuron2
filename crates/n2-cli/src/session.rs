@@ -3,8 +3,8 @@
 
 use crate::out::pid_hex;
 use anyhow::{Context, Result, bail};
-use n2_data::Capability;
-use n2_device::{Connected, Device, DeviceDef, RAZER_FEATURE_LEN, RAZER_VID, Registry};
+use n2_data::{Capability, DeviceDef};
+use n2_device::{Connected, Device, RAZER_FEATURE_LEN, RAZER_VID, Registry};
 use n2_transport::HidDeviceInfo;
 use std::borrow::Cow;
 
