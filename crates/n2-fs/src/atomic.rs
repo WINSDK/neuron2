@@ -6,7 +6,7 @@
 //! sees the complete old or complete new file, never a torn one.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -151,6 +151,46 @@ mod windows {
     }
 }
 
+/// Number of generational backup slots for a damaged file (`.bad`, `.bad.1` .. `.bad.8`).
+const BAD_SLOTS: usize = 9;
+
+/// `cfg.toml` -> `cfg.toml.bad` (append, never replace the extension).
+#[must_use]
+pub fn bad_path(path: &Path, slot: usize) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bad");
+    if slot > 0 {
+        name.push(format!(".{slot}"));
+    }
+    path.with_file_name(name)
+}
+
+/// Preserve `bytes` in the first free backup slot, or do nothing when an identical backup already
+/// exists. Never overwrites a slot holding different content. Falls back to the OS temp dir when
+/// the sibling cannot be written; failure is reported, never fatal.
+pub fn backup_degraded(path: &Path, bytes: &[u8]) {
+    for slot in 0..BAD_SLOTS {
+        let p = bad_path(path, slot);
+        match std::fs::read(&p) {
+            Ok(existing) if existing == bytes => return,
+            #[allow(clippy::match_same_arms)]
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if atomic_write(&p, bytes).is_ok() {
+                    return;
+                }
+                break;
+            }
+            Err(_) => {} // occupied but unreadable: unknown, leave it alone
+        }
+    }
+    let stem = path.file_name().and_then(|n| n.to_str()).unwrap_or("cfg");
+    let tmp = std::env::temp_dir().join(format!("neuron2.{stem}.{}.bad", std::process::id()));
+    if atomic_write(&tmp, bytes).is_err() {
+        eprintln!("neuron2: could not preserve a copy of the damaged {stem}");
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -213,6 +253,28 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn damaged_bytes_are_kept_once_per_content_and_slots_never_overwrite() {
+        let d = scratch("bad");
+        let p = d.join("cfg.toml");
+        assert_eq!(bad_path(&p, 0), d.join("cfg.toml.bad"));
+        assert_eq!(bad_path(&p, 2), d.join("cfg.toml.bad.2"));
+        for _ in 0..3 {
+            backup_degraded(&p, b"dpi = \"x\"");
+        }
+        assert!(bad_path(&p, 0).exists() && !bad_path(&p, 1).exists());
+        backup_degraded(&p, b"dpi = \"y\"");
+        assert_eq!(
+            std::fs::read_to_string(bad_path(&p, 0)).unwrap(),
+            "dpi = \"x\""
+        );
+        assert_eq!(
+            std::fs::read_to_string(bad_path(&p, 1)).unwrap(),
+            "dpi = \"y\""
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

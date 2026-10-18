@@ -162,3 +162,6 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   for profiles and backups too (was "creating/writing <path>"). The CLI `profile backup` settings
   snapshot still writes its file itself (n2-cli kept minimal). Backups did not get a store struct:
   `Backup::{save_in, load, list}` already take the directory.
+- S4: done (deleted, not adopted). `SalvageLoad`, `salvage_field/vec/vec_positional/map` and their
+  tests are gone; `bad_path` / `backup_degraded` moved into `n2_fs::atomic` (root re-exports)
+  with one test of the slot rules. n2-fs dropped serde, toml and the (unused) anyhow dependency.

@@ -69,11 +69,10 @@ If you need another shared pure type, ask for it in n2-data rather than creating
 - `names`: `RESERVED_DEVICE_NAMES`, `is_reserved(stem)`, `is_strict_stem(name, max_len)` (shared by every store, D3).
 - `atomic_write(&Path, &[u8]) -> io::Result<()>`: temp+fsync+rename, `ReplaceFileW` on Windows over an existing
   file. Does not create parent directories.
-- `salvage`: `trait SalvageLoad: Default + DeserializeOwned { const FILE; fn fallback(); fn salvage(&toml::Table) -> Self;
-  fn load_from(&Path) -> Self }` (never errors; a damaged file is first copied to `<file>.bad`, `.bad.1`..`.bad.8`),
-  helpers `salvage_field/vec/vec_positional/map(table, key, file)`, `bad_path(path, slot)`, `backup_degraded`.
-  Callers supply the path (no static `path()`). No production type implements `SalvageLoad` yet; `ProfileStore`
-  uses only `backup_degraded` (see REFACTOR_PLAN S4).
+- `backup_degraded(&Path, &[u8])`, `bad_path(path, slot)` (in `atomic`, re-exported at the root): keep a damaged
+  file's bytes in `<file>.bad`, `.bad.1`..`.bad.8` (never overwriting a different copy) before anything can save over
+  them; `ProfileStore::load` uses it. The `SalvageLoad` trait and the `salvage_*` helpers were deleted (no production
+  implementor; REFACTOR_PLAN S4), and with them n2-fs's serde/toml (and unused anyhow) dependencies.
 
 ## n2-wire (implemented)
 

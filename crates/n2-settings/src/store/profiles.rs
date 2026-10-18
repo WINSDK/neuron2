@@ -100,7 +100,7 @@ impl ProfileStore {
         let mut loaded = match parsed {
             Ok(l) => l,
             Err(e) => {
-                n2_fs::salvage::backup_degraded(&path, &bytes);
+                n2_fs::backup_degraded(&path, &bytes);
                 return Err(e.context(format!("{} (original kept as .bad)", path.display())));
             }
         };
