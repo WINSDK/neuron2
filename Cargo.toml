@@ -1,0 +1,187 @@
+# neuron2 - a CLI-only, onboard-only, finely split derivative of Neuron.
+#
+# Dependency direction (downward only):
+#   err/data -> fs -> wire -> transport -> device -> writes -> lighting/bindings -> profile -> cli
+[workspace]
+resolver = "2"
+members = [
+    "crates/n2-data",
+    "crates/n2-fs",
+    "crates/n2-wire",
+    "crates/n2-transport",
+    "crates/n2-device",
+    "crates/n2-writes",
+    "crates/n2-lighting",
+    "crates/n2-bindings",
+    "crates/n2-profile",
+    "crates/n2-cli",
+    "crates/n2-testkit",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = ["Woflo Labs"]
+repository = "https://github.com/worflor/neuron"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = { version = "1.1", default-features = false, features = ["parse", "display", "serde"] }
+clap = { version = "4", default-features = false, features = ["std", "help", "usage", "error-context", "derive", "suggestions"] }
+windows-sys = "0.61"
+libc = "0.2"
+
+# Internal crates.
+anyhow = "1"
+n2-data = { path = "crates/n2-data" }
+n2-fs = { path = "crates/n2-fs" }
+n2-wire = { path = "crates/n2-wire" }
+n2-transport = { path = "crates/n2-transport" }
+n2-device = { path = "crates/n2-device" }
+n2-writes = { path = "crates/n2-writes" }
+n2-lighting = { path = "crates/n2-lighting" }
+n2-bindings = { path = "crates/n2-bindings" }
+n2-profile = { path = "crates/n2-profile" }
+n2-testkit = { path = "crates/n2-testkit" }
+
+# panic = "unwind" (not abort): Drop guards (device handles, gated-write restore) must run
+# on a panic. Worth the size cost.
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 16
+panic = "unwind"
+
+[profile.release-size]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+strip = true
+codegen-units = 1
+panic = "unwind"
+
+[profile.dev]
+incremental = false
+
+# ── lints ───────────────────────────────────────────────────────────────────────────────
+# Centralized lint policy for crates that opt in with `lints.workspace = true`.
+# rustc lints enforce correctness and documentation; clippy lints enforce idiomatic,
+# performant, safe code. The pedantic group is warn-by-default with select overrides.
+[workspace.lints.rust]
+# Deny immediately-fatal or unsound patterns.
+# OS backends require FFI. `unsafe_code = "warn"` reported every reviewed Win32/Linux
+# call without distinguishing a missing safety argument; pure modules forbid it locally.
+unsafe_code = "allow"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+unused_assignments = "deny"
+unused_parens = "deny"
+unused_braces = "deny"
+arithmetic_overflow = "deny"
+unused_doc_comments = "deny"
+ellipsis_inclusive_range_patterns = "deny"
+unreachable_patterns = "deny"
+non_ascii_idents = "deny"
+
+# Warn on things that are usually bugs or missed opportunities.
+dead_code = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+# Start from pedantic, then exclude style rules that conflict with protocol constants,
+# math notation, local test fixtures, or intentional ownership in public APIs.
+pedantic = { level = "warn", priority = -1 }
+many_single_char_names = "allow"
+unreadable_literal = "allow"
+items_after_statements = "allow"
+doc_lazy_continuation = "allow"
+option_if_let_else = "allow"
+needless_pass_by_value = "allow"
+must_use_candidate = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+struct_excessive_bools = "allow"
+should_implement_trait = "allow"  # tolerant from_str methods intentionally default unknown tags
+unused_self = "allow"             # keeps instance-oriented adapter APIs coherent
+manual_let_else = "allow"
+
+# ── deny: patterns that are bugs or security-relevant ──────────────────────────────────
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+# stdout and stderr are the CLI's user interface and the daemon's fallback log.
+dbg_macro = "deny"
+exit = "deny"
+get_unwrap = "deny"
+# indexing_slicing: ~366 violations — promote to deny once bounds checks are added
+indexing_slicing = "allow"
+# integer_division_remainder_used: too aggressive for a math-heavy codebase
+integer_division_remainder_used = "allow"
+
+# ── deny: correctness / suspicious patterns ───────────────────────────────────────────
+eq_op = "deny"
+bool_assert_comparison = "deny"
+match_ref_pats = "deny"
+redundant_closure_for_method_calls = "warn"
+manual_map = "deny"
+needless_borrowed_reference = "deny"
+collapsible_if = "deny"
+collapsible_else_if = "deny"
+match_single_binding = "deny"
+needless_return = "deny"
+useless_format = "deny"
+write_with_newline = "deny"
+uninlined_format_args = "warn"
+
+# ── warn: performance ─────────────────────────────────────────────────────────────────
+redundant_clone = "deny"
+manual_memcpy = "warn"
+manual_str_repeat = "warn"
+needless_collect = "warn"
+
+# ── warn: style and clarity ──────────────────────────────────────────────────────────
+module_name_repetitions = "allow"  # common in this codebase (e.g. profile::Profile)
+semicolon_if_nothing_returned = "warn"
+if_not_else = "warn"
+match_same_arms = "warn"
+redundant_else = "warn"
+single_match_else = "warn"
+used_underscore_binding = "warn"
+unnested_or_patterns = "warn"
+from_over_into = "deny"
+transmute_ptr_to_ptr = "deny"
+# as_conversions: ~194 violations — promote to deny once existing code uses explicit From/Into
+as_conversions = "allow"
+# cast_*: ~150 violations from pedantic — promote to deny once numeric code uses explicit casts
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+# similar_names: ~35 violations — promote to deny once variable names are disambiguated
+similar_names = "allow"
+# doc lints: promote to deny once doc coverage is complete
+doc_markdown = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+
+# ── restrict: language features we ban in this codebase ───────────────────────────────
+# These restrict valid Rust to enforce our conventions. Cherry-picked, not the full group.
+enum_glob_use = "deny"
+# implicit_reexports = "deny"  # too noisy with re-exports in mod.rs
+string_add = "deny"
+implicit_clone = "deny"
+verbose_file_reads = "deny"
+format_push_string = "deny"
+redundant_type_annotations = "allow"
+create_dir = "deny"
+path_ends_with_ext = "deny"
+

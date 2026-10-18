@@ -1,0 +1,297 @@
+# Device definition — Razer Naga V2 Pro (Razer internal codename: Aria, AriaT1V2).
+# All device-specific wiring lives here as DATA. Adding a new Razer device = drop a
+# new file like this in devices/. No recompile. Command codes verified live over the
+# 2.4 GHz dongle (PID 00A8) against Synapse's own logged values.
+
+name = "Razer Naga V2 Pro"
+codename = "Aria"
+vendor_id = 0x1532
+transaction_id = 0x1F
+# Wait (µs) between a feature SET and the GET that drains its reply. The 2.4 GHz dongle round-trips
+# the command host→dongle→mouse→back; reading/firing the next write before that finishes overruns the
+# device and DROPS lighting frames (the FLICKER). OpenRazer's "new mouse receiver" value is 31000µs.
+# Streaming writes sleep this; if a board ever wants a different cadence it's a one-line data tweak.
+stream_wait_us = 31000
+
+# The HyperSpeed receiver's OWN pid (the dongle hardware itself, distinct from the per-link pids
+# in [[modes]] below — Windows shows both PID_00A8 and PID_0529 while on dongle). Driver-mode
+# deferred-button events (the side-plate keys) ride the receiver's sideband HID collections under
+# THIS pid. Owning it keeps the keyboard-side reader (macrokeys) off a mouse's receiver and
+# canonicalizes those events onto this device's identity. Never a control pipe. (Root-level key —
+# it must sit ABOVE the [[modes]] tables or TOML files it into the last mode.)
+event_alias_pids = [0x0529]
+
+# Kept in NORMAL device mode. Verified 2026-09-30 over the cable (00a7) with the mode read 0x00
+# throughout: DPI writes read back, static and custom-frame lighting land on both zones (0x04
+# logo, 0x05 side), and firmware button functions (02/0C) are live, which they are NOT in driver
+# mode. Normal mode also leaves the DPI/scroll/profile buttons to the firmware.
+custody = "firmware"
+
+# The device changes USB PID per link mode.
+[[modes]]
+name = "wired"
+product_id = 0x00A7
+[[modes]]
+name = "dongle"
+product_id = 0x00A8
+[[modes]]
+name = "bluetooth"
+product_id = 0x00A9
+
+# How to pick the vendor control pipe out of the composite device's many HID collections.
+[control_interface]
+usage_page = 0x0001            # Generic Desktop
+usage = 0x0002                # Mouse
+feature_report_len = 91       # 1 report-id byte + 90-byte razer_report
+
+# Command map: { class, id, size }. Capabilities reference these by name.
+[commands.firmware_version]
+class = 0x00
+id = 0x81
+size = 0x02
+
+[commands.serial]
+class = 0x00
+id = 0x82
+size = 0x16
+
+[commands.device_mode]
+class = 0x00
+id = 0x84
+size = 0x02
+
+# Polling rate: response arg[0] is the divisor (1=1000Hz, 2=500, 4=250, 8=125).
+[commands.polling_rate]
+class = 0x00
+id = 0x85
+size = 0x01
+
+# Set polling rate: args = [divisor].
+[commands.set_polling]
+class = 0x00
+id = 0x05
+size = 0x01
+
+# DPI: arg[0]=varstore(0); response [vs, X_hi, X_lo, Y_hi, Y_lo] big-endian.
+[commands.dpi]
+class = 0x04
+id = 0x85
+size = 0x07
+
+# DPI stage table: response [vs, active_idx, count, {stage_id, X_hi, X_lo, Y_hi, Y_lo, 0, 0} * count].
+[commands.dpi_stages]
+class = 0x04
+id = 0x83
+size = 0x26
+
+# Active DPI stage LIST (0x04/0x86): the user's CONFIGURED stages (count = how many they cycle,
+# e.g. 2 = [800, 30000]); 0x04/0x83 is the full hardware slot table (5). Same layout.
+[commands.dpi_stages_active]
+class = 0x04
+id = 0x86
+size = 0x26
+
+# Set DPI: args = [varstore, X_hi, X_lo, Y_hi, Y_lo, 0, 0].
+[commands.set_dpi]
+class = 0x04
+id = 0x05
+size = 0x07
+
+# Set the DPI stage list — OpenRazer-confirmed (razer_chroma_misc_set_dpi_stages, PR#1138) +
+# HARDWARE-PROVEN live on this Naga. payload [store, active(1-based), count,
+# {stage_id, X_hi,X_lo,Y_hi,Y_lo, 0,0} * count]; read-back verified against 0x04/0x86.
+[commands.set_dpi_stages]
+class = 0x04
+id = 0x06
+size = 0x26
+
+# Hi-res polling (>1000Hz path). Set 0x00/0x40 = [arg0, code]; get 0x00/0xC0.
+# code: 0x01=8000 0x02=4000 0x04=2000 0x08=1000 0x10=500 0x20=250 0x40=125 Hz (OpenRazer polling2).
+[commands.set_polling2]
+class = 0x00
+id = 0x40
+size = 0x02
+
+[commands.polling2]
+class = 0x00
+id = 0xC0
+size = 0x01
+
+
+# Button function SET: args = [profile, button, hypershift, category, len, data x5]; profile 0 is
+# the volatile direct profile. Verified live 2026-09-29: keyboard record [00 4B 00 02 02 00 0A ..]
+# made the '=' thumb key emit 'g' in firmware.
+[commands.set_button_function]
+class = 0x02
+id = 0x0C
+size = 0x0A
+
+# Button function GET: args = [profile, button, hypershift] -> the record as SET writes it.
+[commands.button_function]
+class = 0x02
+id = 0x8C
+size = 0x0A
+
+# Set lighting brightness: args = [varstore, led(0x04 visible region), level 0..255].
+[commands.set_brightness]
+class = 0x0F
+id = 0x04
+size = 0x03
+
+# Lighting brightness READ. Must query the SAME led region set_brightness WRITES (0x04, the visible
+# region) — querying 0x05 (backlight) read an untouched region, so the GUI snapped the slider back to
+# a stale value after every apply. arg[0]=varstore, arg[1]=led_id (0x04 visible). response arg[2]=0..255.
+[commands.brightness]
+class = 0x0F
+id = 0x84
+size = 0x03
+args = [0x00, 0x04]
+
+# Swappable SIDE PLATES (the magnetic side panels). The mouse PUSHES a HID report on its input
+# interface when a plate is attached/detached: buf[0]=0x05, buf[1]=0x0e, buf[2]=<strap_id>. There is
+# NO feature-getter (a full getter sweep + swap-diff confirmed zero change), so this push IS the
+# detection — decoded in the app's hidwatch, de-dup'd on change to absorb the brief mid-seat
+# transient. This table is the DATA half: hardware STRAP-CODE → human label (verified live off the
+# wire; these are strap codes, NOT button counts). 0x00 (none/detached) is handled in code.
+[side_plates]
+1 = "2-button"
+3 = "12-button"
+4 = "6-button"
+
+[commands.battery_level]
+class = 0x07
+id = 0x80
+size = 0x02
+
+[commands.charging_status]
+class = 0x07
+id = 0x84
+size = 0x02
+
+# Onboard storage / macro module = class 0x06.
+# storage_info 06/8E → [vs, MaxMacros, MaxStorage(4B BE), Avail(4B BE), Recycle(4B BE)].
+[commands.storage_info]
+class = 0x06
+id = 0x8E
+size = 0x20
+
+# item counts: [macros, profiles, ...] — best-effort decode.
+[commands.storage_counts]
+class = 0x06
+id = 0x80
+size = 0x20
+
+[commands.storage_directory]
+class = 0x06
+id = 0x8D
+size = 0x20
+
+# Current lighting state (region 0x04): [varstore, led, effect, param, brightness, ...].
+# Used to verify a lighting write actually landed.
+[commands.lighting_state]
+class = 0x0F
+id = 0x82
+size = 0x20
+
+# --- Unified lighting: MATRIX dialect (class 0x0F, the newer era) ---------------------
+# CONFIRMED LIVE: visible LED region = 0x04 (region 0x05 is non-visible); effect setter
+# 0x0F/0x02; effect-ids below; colour effects use a `00 00 01` preamble then RGB (extended
+# matrix). Driver mode (00/04 = 0x03) is REQUIRED for host effects to render — Razer gates
+# host control behind it (Synapse flips it; so does `neuron mode driver`).
+[lighting]
+protocol = "matrix"
+rows = 1
+cols = 2                       # ~2 LED zones (exact per-LED count TBD; effects don't need it)
+varstore = 0x00               # NOSTORE = volatile (safest)
+led_id = 0x04                 # the logo; 0x05 is the side (thumb-grid) backlight (live 2026-09-30)
+# Effect-id that DISPLAYS a written custom frame. The default (0x05) is OpenRazer's *standard*-matrix
+# CUSTOMFRAME — but on this EXTENDED-matrix device 0x05 is REACTIVE, so streaming was painting a row
+# then setting reactive each frame (paint → dark → paint → dark = flicker). OpenRazer's extended-matrix
+# custom-frame effect is 0x08 (`razer_chroma_extended_matrix_effect_custom_frame`). Verified era: 0x0F.
+custom_id = 0x08
+
+[lighting.effects]            # native firmware effects: name -> effect-id byte (confirmed live)
+off = 0x00
+static = 0x01                 # solid colour (verified: red rendered)
+breathing = 0x02
+wave = 0x03                   # moving rainbow gradient (verified)
+spectrum = 0x04
+reactive = 0x05               # off until input (looks dark when idle)
+
+[lighting.effect]             # set effect: args = [varstore, led] + id (+ 00 00 01 + RGB for colour)
+class = 0x0F
+id = 0x02
+size = 0x0C
+args = [0x00, 0x04]
+
+[lighting.custom_frame]       # paint per-LED frame rows
+class = 0x0F
+id = 0x03
+size = 0x40
+args = [0x00, 0x04]
+
+[lighting.brightness]         # set brightness: args = [varstore, led] + level
+class = 0x0F
+id = 0x04
+size = 0x03
+args = [0x00, 0x04]
+
+# Firmware-assignable thumb-grid buttons (12-button plate) and the keyboard usage each emits from
+# the factory, read live via 02/8C on 2026-09-29. Printed plate labels do not follow id order.
+[[buttons]]
+id = 0x40
+stock_usage = 0x1E
+[[buttons]]
+id = 0x41
+stock_usage = 0x1F
+[[buttons]]
+id = 0x42
+stock_usage = 0x20
+[[buttons]]
+id = 0x43
+stock_usage = 0x21
+[[buttons]]
+id = 0x44
+stock_usage = 0x22
+[[buttons]]
+id = 0x45
+stock_usage = 0x23
+[[buttons]]
+id = 0x46
+stock_usage = 0x24
+[[buttons]]
+id = 0x47
+stock_usage = 0x25
+[[buttons]]
+id = 0x48
+stock_usage = 0x26
+[[buttons]]
+id = 0x49
+stock_usage = 0x27
+[[buttons]]
+id = 0x4A
+stock_usage = 0x2D
+[[buttons]]
+id = 0x4B
+stock_usage = 0x2E
+
+# The six-button plate has its own function bank, even though its stock keys overlap the
+# twelve-button plate's first six. Table and stock records read live via 02/84 and 02/8C, 2026-10-02.
+[[buttons]]
+id = 0x50
+stock_usage = 0x1E
+[[buttons]]
+id = 0x51
+stock_usage = 0x1F
+[[buttons]]
+id = 0x52
+stock_usage = 0x20
+[[buttons]]
+id = 0x53
+stock_usage = 0x21
+[[buttons]]
+id = 0x54
+stock_usage = 0x22
+[[buttons]]
+id = 0x55
+stock_usage = 0x23

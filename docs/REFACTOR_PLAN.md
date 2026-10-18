@@ -1,0 +1,86 @@
+# neuron2 refactor plan
+
+Status: PLAN ONLY. Nothing below has been executed except the items under "Done during the
+review" at the end. Ranked by value / risk; effort is S (< 1 h), M (half a day), L (a day+).
+
+The workspace was written by four agents working in isolation (A: err/data/fs/wire/transport/testkit,
+B: device/writes/lighting, C: bindings/profile, D: cli). Most findings are seams between those
+streams: the same fact encoded two or three times, or a facility built in one stream and never
+picked up by the next.
+
+## 0. Correctness issues (fix before any restructuring)
+
+| # | Issue | Where | Effort | Risk |
+|---|-------|-------|--------|------|
+| C1 | **Button `--persist` is volatile but reported as persisted.** `BUTTON_PERSIST_PROVEN` was flipped to `true`, but `WriteGate::write_button` ignores `store` and always writes `DIRECT_PROFILE` (0) and reads back profile 0. `bind set --persist` / `bind clear --persist` then print `"persist": true`, `profile apply --persist` lists `button N = ... (onboard)` in `plan` and `Backup::restore(.., Persist)` claims the same. Either implement the slot write (profile 1..5 argument, verified by reading that slot back) or flip the constant back and make the CLI report `"persist": false` / refuse. Behaviour was deliberately NOT changed in this pass. | n2-writes `lib.rs` (`write_button`), n2-cli `cmd/bind.rs`, n2-profile `apply.rs` | M | med (hardware protocol unproven) |
+| C2 | **Driver custody is never released.** `WriteGate::release_custody` exists but nothing calls it; a `Custody::Driver` device (the BlackWidow) is left in driver mode (0x03) after any CLI write, which disables its onboard functions until replug. Release on gate drop (or at the end of each CLI write command) when the gate took custody. | n2-writes, n2-cli | S | low |
+| C3 | **Range limits disagree.** DPI: CLI grammar 100..=30000, `n2_writes::payload` 100..=45000, `n2_profile::DPI_MIN/MAX` 100..=45000 (so a profile can hold 40000 that `neuron2 dpi 40000` refuses). Polling tiers are spelled three times (`payload::polling_divisor/polling2_code`, `n2_profile::POLLING_RATES`, `n2_cli::cmd::polling::{LEGACY,HIRES}`); max stages three times (`n2_device::read::MAX_DPI_STAGES`, `n2_profile::MAX_DPI_STAGES`, `n2_cli::cmd::dpi::MAX_STAGES`). One source of truth: export the limits from `n2_writes::payload` (or n2-data) and use them in profile and CLI (clap `value_parser` can take the constants). | n2-writes, n2-profile, n2-cli | S | low |
+| C4 | `profile save` / `profile diff` capture reads the **volatile** plane only (`Profile::capture` uses `Store::Volatile` for stages and `read::dpi` for DPI) while the CLI writes default to onboard. A profile saved after `--volatile` experiments captures session state, not what survives a replug. Decide which plane a capture means (probably: honour `persist`, read that plane) and say so in the summary. | n2-profile `capture.rs` | S | low |
+| C5 | `read::dpi_stages` falls back to the `dpi_stages` (04/83) command when the def has no `dpi_stages_active` (04/86), but 04/83 is a different table; the gate already refuses to verify against it. The fallback should be removed or documented as "best effort, not the configured list". | n2-device `read.rs` | S | low |
+| C6 | `WriteGate::verify_lit` chooses matrix vs legacy verification by `cmd.class == 0x0F` instead of `LightingDef::protocol`; a matrix def with a non-0x0F `lighting_state` getter would get the coarse legacy check. | n2-writes | S | low |
+
+## 1. Crate structure (ranked)
+
+Current graph (normal deps, downward only):
+
+```
+n2-data ─┬─ n2-fs ── n2-wire ── n2-transport ── n2-device ── n2-writes ─┬─ n2-lighting ─┐
+        │           │                                                              ├─ n2-bindings ─┼─ n2-profile ── n2-cli
+        └───────────┴──────────────────────────────────────────────────────────────┘               │
+n2-testkit (dev): n2-wire, n2-transport[mock]                                               │
+```
+
+Size (lines incl. tests): err 259, data 596, wire 409, fs 715, lighting 699, testkit 826, bindings
+1068, writes 1260, profile 1721, transport 2039, device 2151, cli 2859.
+
+| Rank | Change | Why | Effort | Risk |
+|------|--------|-----|--------|------|
+| S1 | **Merge n2-writes into n2-device** as `n2_device::writes` (keep `n2_writes` as a thin re-export crate for one release if wanted). Make `Device::exec_setter` and `SetterCall` `pub(crate)`. | The single most important invariant ("only the gate issues setters") is currently enforced by a **source-grep test** (`gate_tests::only_the_gate_calls_exec_setter`) because the setter path must be `pub` to cross the crate boundary. Inside one crate it becomes a compiler guarantee and the grep test can go. n2-writes depends on nothing n2-device does not already have, and every dependent of n2-writes also depends on n2-device. Also removes the `pub use n2_device::ButtonRecord` re-export hack. | M | low |
+| S2 | **Stop re-exporting n2-data through n2-device** (`pub use n2_data::{...}` in n2-device/lib.rs), or fold n2-data into n2-device. | Today the same type is reachable as `n2_data::DeviceDef` and `n2_device::DeviceDef`, and crates mix both (n2-cli imports `n2_data::Capability` next to `n2_device::DeviceDef`). Every crate that depends on n2-data also depends on n2-device, so the separate crate buys only compile parallelism. Prefer: keep n2-data, delete the re-export, import from one place. | S | low |
+| S3 | **Merge n2-lighting + n2-bindings + n2-profile into one `n2-settings` crate** (modules `look`, `layout`, `bindings`, `profile`, `store`). | They form one layer ("saved, user-meaningful settings and their file stores"), each has exactly the same two dependents (n2-profile, n2-cli), and the profile crate already reaches into both internals (`look_text`, `BindingSet::from_value_lossy`, `record::encode`). Merging also lets the three file stores share one name-validation / reserved-name / atomic-save helper (see D3). | M | low-med (big move, mechanical) |
+| S4 | **Prune n2-fs `salvage`**: `SalvageLoad`, `salvage_field/vec/vec_positional/map` have no production implementor (only the test `Cfg`); only `bad_path` / `backup_degraded` are used (by `ProfileStore::load`). Either adopt `SalvageLoad` for profiles and looks (the original intent, and INTERFACES.md says `Profile::load_from`) or delete the trait and move the two helpers next to `atomic_write`. Deleting also drops n2-fs's serde/toml dependency. | S | low |
+| S5 | **Decide the fate of unused instruments**: `n2_device::discover` (fingerprint/probe/classify/DeviceFp; the CLI `discover` command does its own enumeration and never calls it), `n2_testkit::{Tape, Recorder, TapePlayer, Rng}` (used only by testkit's own tests), `Registry::{open_with_command, open_with_capability, open_unit}` (the CLI resolves devices in `session.rs` instead), `Profile::plan`, `n2_fs::paths::bindings_dir`, `BindingSet::unbind`, `record::CATEGORY_OFF`. Either wire them in (e.g. `neuron2 discover --probe` using `discover::discover`, `--dry-run` for profile apply using `plan`) or delete them. | S each | low |
+| S6 | Split candidates (low value, listed for completeness): `n2_device::synth` (autoprobe + TOML emitter, ~600 lines) could become `n2-autoprobe`; `n2-transport` OS backends could be split per platform. Not recommended now: no second consumer, no compile-time win worth the churn. | M | low |
+| S7 | Keep as is: n2-wire (pure protocol, shared by transport/device/testkit), n2-transport, n2-testkit (dev-only), n2-cli. | - | - |
+
+## 2. Duplicates and inconsistencies from isolated work (ranked)
+
+| Rank | Finding | Suggested fix | Effort |
+|------|---------|---------------|--------|
+| D1 | **Error handling is stringly typed end to end.** Tests and the CLI tip table match substrings of error text (`"VERIFY FAILED"`, `"writes are paused"`, `"not hardware-verified"`, `"is not on"` / `"has no button"` - the latter two exist because bindings and CLI word the same error differently). Rewording one message silently breaks a tip. | Give errors a small `kind` (a custom error type inside anyhow, found by downcast) (`Paused`, `VerifyFailed`, `Unsupported`, `NotConnected`, `Ambiguous`, `Unverified`, `BadInput`) set by the producing crate; tips and tests match on kind. | M |
+| D2 | **`persist: bool` vs `Store` vs "plane" vs "slot"/"profile" u8.** `Store` is the domain type, but `Profile.persist`, `Applied.persisted`, CLI `--persist`/`--volatile` (inverted defaults: most writes default to onboard, `bind` defaults to volatile), and button "profile 0..5" are parallel encodings; `WriteGate` comments say "plane". Button slots are not a `Store` at all, yet `write_button` takes one. | Use `Store` in every API; model button slots separately (`ButtonSlot::Direct | Onboard(1..=5)`); one CLI convention (default onboard, `--volatile`), documented. | M |
+| D3 | Three file stores, three conventions: looks (`n2_lighting::store`: strict `[A-Za-z0-9_-]{1,64}`, reserved-name list, free functions, hard error on damage), profiles (`ProfileStore` struct, sanitising names, case-insensitive keys, `.bad` backup, lenient migrate), backups (`Backup::save_in(dir)`). The Windows reserved-name list is duplicated (`n2_lighting::store::RESERVED`, `n2_profile::profile::WINDOWS_DEVICE_NAMES`). | One `n2_fs::names` helper (valid stem + reserved names) and one store pattern (struct with `dir`, `save/load/list/delete`). | M |
+| D4 | Hex helpers x5: `n2_writes::hex` (upper, spaced), `n2_testkit::tape::hex` (lower), `n2_profile::backup::to_hex/from_hex`, `n2_cli::cmd::bind::hex`, plus `LightReport::preview`. | One `n2_wire::hex` (or another shared util) with `to_hex`/`from_hex`. | S |
+| D5 | Test fixtures duplicated across crates: `FAST: PollPolicy` (6 copies), `Unpause` drop guard (4), temp-dir helpers `scratch`/`Tmp`/`TempDir` (7), Naga mock builders with the same stateful pairs (`naga_mock`, `mock()`, `naga_phantom`: 5), hand-written `DeviceDef` literals (`def()`, `full_def()`: 3). | Add `PollPolicy::TEST` (or `fast()`) in n2-device, a `TempDir` + `Unpause` in n2-testkit, and a `naga_phantom()` builder in testkit that takes the register map from the curated def (testkit cannot depend on n2-device, so the builder takes `(set, get)` pairs). | S-M |
+| D6 | Parallel vocabularies: `Capability` (n2-data) vs registry command-name strings vs ledger `Op.name`; the CLI adds `Need::{Cap, AnyOf}` on top. Capability->command mapping lives in `Capability::required_commands`, the ledger holds the opcodes, the device TOML both. `WriteGate::spec(name, Some(op))` then checks name and opcode agree. | Key the ledger by `Capability` (each capability names its getter/setter `Op`), so `required_commands` and the gate's `spec` checks derive from one table. | M |
+| D7 | `n2-cli/src/reading.rs` is mostly a re-export of `n2_device::read` plus two policies (`polling`, `polling_after_write`) that duplicate the gate's legacy/hi-res choice in `WriteGate::set_polling_hz`. | Return the read-back rate from the gate (it already reads it) instead of reading again; move `battery` policy into `n2_device::read`. | S |
+| D8 | `PROBE_TX` was defined twice in n2-device (discover, synth) and serial decoding twice (`read::serial`, synth) - fixed in this pass. `n2_bindings::read_record` rebuilt `ButtonRecord(rec.0)` from an identical type - fixed. | done | - |
+| D9 | `Device::open` (n2-device) and `Registry::connected` / CLI `session::unknown` / `synth::claimed` / `discover` each re-implement "is this a Razer control pipe" (`vid == RAZER_VID && feature_len == RAZER_FEATURE_LEN`). | `n2_device::is_razer_control_pipe(&HidDeviceInfo)`. | S |
+| D10 | `n2_cli::session` reimplements device selection that `Registry::open_with_capability` / `open_unit` also provide (with different ambiguity rules). | Move `resolve(need, intent)` into the registry, delete the unused registry variants. | S |
+
+## 3. Doc drift in docs/INTERFACES.md
+
+- n2-writes: "`write_button` ... `Store::Persist` is REFUSED (unproven)" - no longer true (see C1).
+- n2-fs: "`Profile::load_from(&profiles_dir().join("x.toml"))`" - `Profile` does not implement `SalvageLoad`; nothing does (S4).
+- "Signature stubs (Phase 0 ...)" section is historical; the stubs were all replaced. Delete it.
+- n2-device lists `pub use n2_data::{...}` and "`ButtonRecord` re-exported by n2_writes" as API; both are the re-export hacks S1/S2 remove.
+- The derive set of several types shrank in this pass (e.g. `Status`, `Op`, `Report` are no longer `Copy`; `Rgb` lost `Eq/Hash/Default/Serialize`); INTERFACES.md never promised derives except "`HidDeviceInfo` ... Clone" and "`Device` ... Debug", which are kept.
+
+## 4. Suggested order
+
+1. C1, C2, C3 (small, user-visible correctness).
+2. S1 (merge writes into device; turns the setter guard into a visibility rule).
+3. S2 + D9 + D10 (one import path, one "control pipe" predicate, one resolver).
+4. D1 (error kinds) - before S3 so the move does not carry string matching along.
+5. S3 + D3 (settings crate with one store pattern), S4 (salvage), S5 (dead instruments).
+6. D2, D6 (vocabulary unification) last: they touch every layer.
+
+## Done during the review (trivial, single-crate, behaviour-preserving)
+
+- n2-device: `synth` reuses `discover::PROBE_TX` and a shared `read::printable_prefix` for serial
+  strings; removed the unused `Device::poll_policy` getter.
+- n2-writes: removed the unused `LightReport::preview` (its only use was a golden-string test).
+- n2-bindings: `read_record` returns the device's `ButtonRecord` instead of re-wrapping it.
+- n2-writes: doc comments on `BUTTON_PERSIST_PROVEN` / `write_button` now describe what the code
+  does (C1) instead of "Persist is refused".
+- n2-cli: the `dpi stages` tip suggested a non-existent `dpi stages set` subcommand.

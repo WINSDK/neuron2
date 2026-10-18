@@ -1,0 +1,5 @@
+# Keep local validation and CI on the same compiler; upgrades change the release gates.
+[toolchain]
+channel = "1.96.0"
+components = ["clippy", "rustfmt", "rust-analyzer"]
+profile = "minimal"

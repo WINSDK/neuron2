@@ -1,0 +1,35 @@
+[package]
+name = "n2-transport"
+description = "HID feature-report transport: trait, Windows HID and Linux hidraw backends, mock bus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Exposes the backend-policy hook and the mock bus (always on under cfg(test)).
+mock = []
+
+[dependencies]
+anyhow.workspace = true
+n2-wire.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceAndDriverInstallation",
+]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

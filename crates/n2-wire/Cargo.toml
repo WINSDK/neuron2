@@ -1,0 +1,15 @@
+[package]
+name = "n2-wire"
+description = "Razer 90-byte report framing, checksum and protocol ledger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true

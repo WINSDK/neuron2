@@ -1,0 +1,244 @@
+# neuron2 frozen interfaces
+
+12 crates, dependencies strictly downward:
+
+```
+n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device -> n2-writes
+                                                      -> n2-lighting, n2-bindings -> n2-profile -> n2-cli
+n2-testkit (dev-dependency only; depends on n2-wire, n2-transport[mock])
+```
+
+There is no `n2-cli-support`: `--json` output helpers and error-tip handling are modules inside `n2-cli`.
+
+## Workspace rules
+
+- **Edition 2024** everywhere (`[workspace.package] edition = "2024"`, `rust-version = "1.85"`, toolchain 1.96.0).
+  2024 specifics: `unsafe extern "..." { }` blocks, `unsafe {}` blocks inside `unsafe fn` bodies
+  (`unsafe_op_in_unsafe_fn`), `std::env::set_var/remove_var` are `unsafe` (do not mutate env in tests -
+  use `n2_fs::RunDirPin` and injectable lookups), `gen` is a reserved keyword, tail-expression
+  temporaries drop before locals.
+- Lints are workspace-wide (`[lints] workspace = true`): `unwrap_used`, `expect_used`, `panic`,
+  `todo`, `unimplemented` are denied. Test modules start with
+  `#[cfg(test)] #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] mod tests`.
+  `cargo clippy --workspace --all-targets` is currently clean; keep it so.
+- `panic = "unwind"` in all release profiles.
+- No license headers on source files (project decision); do not add or port them.
+- Third-party deps: clap, serde, serde_json, toml (parse+display), windows-sys (cfg windows only,
+  n2-fs and n2-transport), libc (Linux hidraw only, in n2-transport). Add nothing else.
+- Tests never touch hardware: n2-transport denies hardware under `cfg(test)`; downstream crates get the
+  same by dev-depending on `n2-testkit` and installing a bus with `n2_testkit::lock()` + `bus(..)`.
+  Downstream test crates compile n2-transport WITHOUT `cfg(test)`, so call
+  `n2_transport::deny_hardware()` if a test could otherwise reach `enumerate()` without a bus.
+- Cross-check Linux from Windows: `cargo check --workspace --all-targets --target x86_64-unknown-linux-gnu`.
+
+## Errors
+
+All crates use the third-party `anyhow` crate (`anyhow::{Result, Context, bail, ensure, anyhow}`). CLI tips match on the `{e:#}` string.
+
+## n2-data (implemented; pure models, serde only)
+
+`Capability` (14 variants, `ALL`, `required_commands()`, `requires_lighting()`, `label()`),
+`Store { Volatile, Persist }` (`byte()`, `from_persist`, `is_persist`), `DpiStage { x, y }`
+(`symmetric`), `Rgb` (`new/scale/from_hex/to_hex`, `BLACK/WHITE`), and the device definition model
+deserialized from `devices/*.toml`: `DeviceDef`, `CommandSpec`, `Mode`, `ControlInterface`,
+`DefOrigin`, `Custody`, `ButtonSpec`, `LightingDef`, `LightingProtocol`.
+`DeviceDef` queries: `product_ids`, `owned_event_pids`, `mode_for`, `command`, `has_command`,
+`matches_control_parts(usage_page, usage, feature_len)`, `supports(Capability)`, `capabilities()`,
+`is_operable`, `side_plate_label`, `button(id)`.
+Dropped from the original: `dialect`, `events`/`EventMap`, `side_plate_binds` (unknown TOML keys are
+ignored by serde, so old files still load). Scroll-stage and game-mode capabilities are out of scope.
+If you need another shared pure type, ask for it in n2-data rather than creating a cross-dependency.
+
+## n2-fs (implemented)
+
+- `paths`: `data_dir() -> Option<PathBuf>` (`%LOCALAPPDATA%\neuron2`, `$XDG_DATA_HOME|~/.local/share/neuron2`),
+  `data_dir_from(env_fn)`, `run_root()` (order: `RunDirPin` > `NEURON2_RUN_DIR` > exe dir if `portable.flag`
+  or cargo scratch dir (`deps`, `examples`, ...) > `data_dir()`), `RunDirPin::to(&Path)` (RAII, nests, no env
+  mutation; serialize pinning tests on your own lock), layout fns `profiles_dir() devices_dir()
+  devices_auto_dir() bindings_dir() looks_dir() backups_dir() active_profile_path()`, `ensure_dir(&Path)`.
+- `atomic_write(&Path, &[u8]) -> io::Result<()>`: temp+fsync+rename, `ReplaceFileW` on Windows over an existing
+  file. Does not create parent directories.
+- `salvage`: `trait SalvageLoad: Default + DeserializeOwned { const FILE; fn fallback(); fn salvage(&toml::Table) -> Self;
+  fn load_from(&Path) -> Self }` (never errors; a damaged file is first copied to `<file>.bad`, `.bad.1`..`.bad.8`),
+  helpers `salvage_field/vec/vec_positional/map(table, key, file)`, `bad_path(path, slot)`, `backup_degraded`.
+  Callers supply the path (no static `path()`). No production type implements `SalvageLoad` yet; `ProfileStore`
+  uses only `backup_degraded` (see REFACTOR_PLAN S4).
+
+## n2-wire (implemented)
+
+`REPORT_LEN=90, BUF_LEN=91, ARGS_LEN=80`, `Status {New,Busy,Success,Fail,Timeout,Unsupported,Other(u8)}`,
+`Report { status, transaction_id, data_size, class, id, args:[u8;80] }` with `command(tx,class,id,size)`,
+`with_args(tx,class,id,size,&[u8])`, `to_buf() -> [u8;91]` (CRC filled), `from_buf(&[u8;91])`, `status()`;
+`crc(&[u8;91])`, `reply_status(&[u8], class, id) -> Option<Status>` (echo filter),
+`razer_reply_status(&[u8;91], tx, class, id) -> Option<Status>` (validates report id, tx, size, CRC, reserved byte;
+USE THIS for razer replies). `ledger`: every opcode as `const X: Op { name, class, id, size, confidence }`
+(`FIRMWARE_VERSION, DEVICE_MODE_GET/SET, POLLING_GET/SET, POLLING2_GET/SET, DPI_GET/SET, DPI_STAGES_GET,
+DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, BUTTON_FUNCTION_SET/GET, BUTTON_TABLE_GET, BRIGHTNESS_GET/SET,
+BATTERY_LEVEL, CHARGING_STATUS, STORAGE_*`), `ALL`, `by_name`, `MODE_NORMAL=0`, `MODE_DRIVER=3`.
+Note `BUTTON_TABLE_GET` (02/84) is only `Documented`, not hardware-confirmed.
+
+## n2-transport (implemented)
+
+```rust
+pub struct DevicePath;                 // opaque; DevicePath::from_native(&str) (any platform); as_os_str()
+pub struct HidDeviceInfo { vid, pid, usage_page, usage, feature_len, input_len, output_len, path, product } // Clone
+impl HidDeviceInfo { fn instance(&self) -> String }   // per-physical-unit identity
+pub fn path_instance(&str) -> String;
+pub trait Transport {                   // feature reports only; NOT Send
+    fn set_feature(&self, buf: &[u8]) -> Result<()>;
+    fn get_feature(&self, buf: &mut [u8]) -> Result<usize>;      // REAL byte count; reject short frames
+    fn wire_lock(&self) -> Option<Arc<WireLock>> { None }
+}
+pub struct WireLock; impl WireLock { fn new_local(); fn acquire(&self) -> WireGuard<'_> } // !Send guard
+pub trait Backend: Send + Sync { fn enumerate(&self); fn open_path(&self, &DevicePath); }
+pub fn enumerate() -> Result<Vec<HidDeviceInfo>>;
+pub fn open_path(&DevicePath) -> Result<Box<dyn Transport>>;
+// feature "mock" (always under cfg(test)):
+pub fn install_backend(Arc<dyn Backend>) -> BackendGuard; pub fn allow_real_hardware(); pub fn deny_hardware();
+pub mod mock { trait Phantom { info(), open() }; MockBackend::new().with(Arc<dyn Phantom>).install(); test_lock() }
+pub mod hid_descriptor { fn parse(&[u8]) -> Vec<CollectionCaps> }
+```
+The conversation owner (Device exec) must hold `transport.wire_lock().map(|l| l.acquire())` across ONE
+SetFeature -> GetFeature(s) pair. Dropped from the original: output/input report surface, `InputReader`, research.
+Windows opens at access 0; Linux needs read/write on `/dev/hidrawN` (udev rule) to open, enumeration needs none.
+Wire lock names: `Local\neuron2-wire-<fnv>` (Windows), `$XDG_RUNTIME_DIR/neuron2/wire-<fnv>.lock` (Linux).
+
+## n2-testkit (implemented)
+
+`lock()` (serialize policy-touching tests), `bus(&[Arc<MockDevice>]) -> BackendGuard`,
+`MockDevice::razer(pid, product)` + builders `answering(class,id,&args)`, `refusing(class,id,status)`,
+`parroting()`, `stateful(set:(c,i), get:(c,i))` (a write becomes visible to the getter: use for read-back verify),
+`faulting(Fault)`, runtime `inject(Fault)`, `unplug()`, inspection `log()`, `asked()`, `args_sent(class,id)`,
+`handle()` (a `Transport`). `Fault::{Silence, CrossTalk, Garbage(Vec<u8>), CrcCorrupt, ShortRead(n), Yank, Blip}`.
+`Tape`/`Event::{Set,Get}`/`Recorder<T>`/`TapePlayer` (text format `> hex` / `< hex`), `Rng` (xorshift64*:
+`new(seed) next_u64 next_u32 next_u8 range chance fill_bytes bytes shuffle`).
+Typical test: `let _l = n2_testkit::lock(); let dev = Arc::new(MockDevice::razer(0xA7,"x").answering(..)); let _g = n2_testkit::bus(&[dev.clone()]);`
+The phantom's reply is a valid framed `razer_report` echoing tx/class/id/size, status 2 (or the scripted status);
+unknown opcodes answer status 5 (unsupported).
+
+## n2-device / n2-writes / n2-lighting (implemented, Stream B)
+
+### n2-device
+
+```rust
+pub const RAZER_VID: u16 = 0x1532; pub const RAZER_FEATURE_LEN: u16 = 91;
+pub use n2_data::{ButtonSpec, Capability, CommandSpec, ControlInterface, Custody, DefOrigin, DeviceDef, DpiStage,
+                  LightingDef, LightingProtocol, Mode, Rgb, Store};
+pub struct Registry { pub devices: Vec<DeviceDef> }
+impl Registry {
+    fn load() -> Result<Self>;                          // builtins, then <run root>/devices, then devices/auto (trust order)
+    fn load_with_warnings() -> Result<(Self, Vec<String>)>;   // + one warning per skipped/invalid user file
+    fn builtin() -> Result<Self>;  fn from_defs(Vec<DeviceDef>) -> Self;
+    fn find_by_pid(vid, pid); fn knows_pid(vid, pid); fn defs_for_pid(vid, pid); fn find_for_pipe(&HidDeviceInfo);
+    fn prefer_live_links(&self, &mut Vec<HidDeviceInfo>); fn preferred_link_for(&self, &HidDeviceInfo, &[HidDeviceInfo]);
+    fn connected(&self) -> Result<Vec<Connected<'_>>>;      // recognized devices on the bus, one per (unit, pid), dead dongle links collapsed
+    fn open_with_command(&self, &str) -> Result<Device>; fn open_with_capability(&self, Capability) -> Result<Device>;
+    fn open_unit(&self, pid, unit: &str) -> Result<Device>;   // unit = HidDeviceInfo::instance()
+}
+pub struct Connected<'r> { pub def: &'r DeviceDef, pub info: HidDeviceInfo }   // borrows the registry def; .open() -> Result<Device>, .mode_name()
+pub fn parse_def(&str) -> Result<DeviceDef>;  pub fn validate_def(&DeviceDef) -> Result<()>;  pub fn builtin_def("naga"|"blackwidow")
+pub struct Device { pub def, pub pid, pub unit: String, .. }   // Debug
+impl Device {
+    fn with_transport(def, pid, Box<dyn Transport>) -> Self;  fn open_path(def, pid, &DevicePath) -> Result<Self>;
+    fn open(def, pid) -> Result<Self>;  fn with_poll(self, PollPolicy) -> Self;
+    fn exec(&CommandSpec) / exec_dynamic(class,id,size,&args) / exec_dynamic_tx(tx,..) / run(name) / run_args(name,&args)
+        -> Result<[u8; 80]>;          // READS ONLY: a setter opcode (id high bit clear) is refused with an error
+    fn knows_setter(class, id) -> bool;
+    fn exec_setter(&SetterCall<'_>) -> Result<[u8; 80]>;   // SetterCall { tx, class, id, size, args: &[u8] } is a borrowed view;   // WriteGate ONLY (a test in n2-writes scans the workspace); admits ledger
+                                                       // setters + the def's [lighting] commands, nothing else
+}
+pub struct PollPolicy { interval, polls, rearm_every }  // DEFAULT = 10 ms x 60, re-arm every 12th; PROBE; fine(polls)
+pub mod read {   // typed getters, all `fn f(&Device) -> Result<..>`
+    firmware, serial, battery_percent, charging, device_mode, dpi, dpi_in(dev, Store), dpi_stages(dev, Store) -> DpiTable{active, stages},
+    polling_hz, polling_hz_hires -> Option<u32>, brightness_percent, storage -> Storage, button_table -> Vec<u8>,
+    button_function(dev, profile, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
+    consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // re-exported by n2_writes
+}
+pub mod discover { classify, class_hint, fingerprint(_with), discover(_with), probe_read, DeviceFp }      // read-only sweep
+pub mod synth {  // autoprobe: synthesize a DeviceDef from an unknown Razer pipe
+    synthesize(&dyn Transport, &SynthCtx) -> Option<Synthesis>;  SynthCtx::from_info(&HidDeviceInfo);  emit_toml(&Synthesis) -> String;
+    adopt_unknown(&Registry) -> Result<Adoption{adopted, skipped}>  // writes devices/auto/razer-<pid>.toml, never clobbers
+    unknown_present(&Registry) -> Vec<u16>;  auto_def_path(pid);  stream_wait_for(ms, wireless)
+}
+```
+Built-in defs ship in `crates/n2-device/devices/*.toml` (scroll-stage, game-mode and side-plate-bind sections stripped as out
+of scope). `validate_def` rejects non-Razer vendors, non-91-byte control pipes, no pids, and commands that cannot fit a report.
+
+### n2-writes
+
+```rust
+pub fn set_writes_paused(bool); pub fn writes_paused() -> bool;         // process-wide --safe kill switch, re-checked on EVERY write
+pub use n2_device::ButtonRecord;                                         // ButtonRecord(pub [u8; 7]) = [category, len, data x5]
+pub struct WriteGate<'a>;  // not Send (Cell memo), borrows the Device
+impl WriteGate {
+    fn new(&Device) -> Result<Self>;  fn device(&self) -> &Device;       // new() touches no hardware
+    fn set_dpi(x, y, Store) -> Result<()>;                               // 100..=45000 per axis
+    fn set_dpi_stages(&[DpiStage], active: u8, Store) -> Result<()>;     // 1..=5 stages, active 0-based (clamped); needs the 04/86 getter
+    fn set_polling_hz(u32) -> Result<u32>;                               // exact tiers only: 125/250/500/1000; 2000/4000/8000 on hi-res devices
+    fn set_brightness(pct: u8 /*0..=100, >100 is an error*/, Store) -> Result<()>;
+    fn write_button(button: u8, ButtonRecord, Store) -> Result<()>;      // button must be in def.buttons; Persist accepted (BUTTON_PERSIST_PROVEN) but still writes direct profile 0 - see REFACTOR_PLAN C1
+    fn set_static_colour(Rgb, Store) -> Result<()>;                      // legacy (BlackWidow) is volatile-only: Persist errors
+    fn write_frame(&[Rgb]) -> Result<()>;                                // row-major rows*cols custom frame + display + verify (volatile)
+    fn set_device_mode(u8) -> Result<()>; fn release_custody() -> Result<()>;   // verified device-mode switch (0x00 / 0x03)
+}
+pub mod payload   { check_dpi, dpi_args, build_dpi_stages_payload, active_index, polling_divisor, polling2_code, brightness_level, DPI_MIN/MAX }
+pub mod lightwire { LightReport, static_report, custom_display_report, row_report, frame_reports }   // pure builders
+```
+Order of every write: not paused -> custody (device mode per `def.custody`, verified, memoized per gate) -> VOLATILE plane ->
+read-back verify on that plane -> (Persist) onboard plane -> verify again. Setter opcodes must equal the ledger's (a definition cannot
+redirect `set_dpi`); capabilities come from `DeviceDef::supports`; a lighting write is refused up front if the def has no
+`lighting_state` getter to verify against. Legacy lighting verification is coarse (any non-zero state byte).
+
+### n2-lighting
+
+```rust
+pub struct Look { pub name: String, pub colour: Option<Rgb>, pub keys: BTreeMap<u16, Rgb> }   // serde: "#rrggbb" strings, keys as "12"
+impl Look { fn solid(name, Rgb); fn named(name); fn is_empty(); fn set_key(index, Rgb); fn set_named(&KeyLayout, "W", Rgb) -> Result<()>;
+            fn frame(&LightingDef) -> Result<Vec<Rgb>>; fn validate(&Device) -> Result<()>; fn can_persist_on(&LightingDef) -> bool;
+            fn apply(&WriteGate, Store) -> Result<Applied{persisted: bool}> }   // flat colour => static effect; keys => custom frame
+pub struct KeyLayout { name, rows, cols, keys, aliases }   // layouts/*.toml via include_str!; ::all(), ::for_dims(r,c), ::for_lighting(&LightingDef),
+                                                          // .cell(name), .led_index(name), .key_names(), .key_at(index)
+pub mod store { valid_name, path_for, save(&Look) -> PathBuf, load(name), list(), delete(name) -> bool, dir() }   // <run root>/looks/<name>.toml
+```
+`Look::apply` with `Store::Persist` persists only a pure colour on a matrix-era device; otherwise it applies live and returns
+`persisted: false` (never an error). Look names are `[A-Za-z0-9_-]{1,64}`, not Windows device names.
+
+## Signature stubs (Phase 0; owners replace the bodies, keep the signatures or tell the coordinator)
+
+- **n2-device** (B, implemented): see "n2-device / n2-writes / n2-lighting (implemented)" above.
+- **n2-writes** (B, implemented): see above.
+- **n2-lighting** (B, implemented): see above.
+- **n2-bindings** (C): `Button(u8)`, `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse{button}, Dpi{step}}`,
+  `BindingSet { binds: BTreeMap<Button, Output> }`. WARNING for C: `toml` rejects non-string map keys, so a
+  `BTreeMap<Button, _>` will not serialize to TOML as is; key the persisted form by string (e.g. `"5"`) or use a
+  `Vec` of `{ button, output }` entries.
+- **n2-profile** (C): `Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }`.
+- **n2-cli** (D): bin `neuron2`, stub `main`.
+
+## n2-bindings / n2-profile (implemented by C; additive over the stubs above)
+
+**n2-bindings** - `Button(u8)` (`FromStr`: decimal/`0x`), `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse, Dpi}`
+(`Display`/`FromStr` text form `ctrl+shift+s`, `mouse:back`, `dpi:cycle`; `is_hardware_verified()` is true only for `Key`),
+`key::{parse_key, format_key, usage_for, name_for}`, `record::{encode, decode, stock, read_record(&Device, profile, Button)}`,
+`BindingSet { binds }` with `bind/unbind/get/len/issues(&DeviceDef)/validate/unverified/diff -> Vec<BindChange>/to_toml/from_toml/
+from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/restore_stock(&WriteGate, Store)/capture(&Device, slot)`.
+Persisted form: `[[bind]] button = 5, to = "ctrl+s"` (custom serde; `binds` is still the public field).
+Record layout: keyboard `[02,02,mods,usage]` is hardware-confirmed; mouse `[01,01,n]` and DPI `[06,01,n]` (up 1, down 2, cycle 6) are
+UNVERIFIED guesses from the documented category table and are refused by `apply` unless `allow_unverified`.
+
+**n2-profile** - `Profile` (fields unchanged) with `new/is_empty/range_issues/device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/
+plan(&DeviceDef)/apply(&Device, &ApplyOptions) -> ApplyReport{applied, skipped, backup}`; `ProfileStore::{new, default_dir, save, load -> Loaded
+{profile, warnings}, list, entries, delete, exists, path}` plus `Profile::{save, load, list, delete}` on the default store; `active()/set_active()`;
+`migrate::{parse, render}`; `backup::Backup::{capture, save_in, load, list, restore}`; `name_conflict`.
+`Profile::capture(&Device, name) -> Loaded` reads DPI/stages/polling/brightness/buttons (look is not readable). Look is applied via `Look::apply`
+(flat colour and per-key). Apply: ranges fail up front, device gaps/failed writes become `skipped` entries and the rest still go.
+
+## n2-cli layout (D, additive note)
+
+`neuron2` is a thin shell over the crates above; it adds no protocol logic. Modules: `cli` (clap grammar),
+`cmd/{device,dpi,polling,battery,brightness,light,bind,profile,setup}` (one per command group, each
+returns an `out::Out` = JSON document + human text), `out` (`--json` contract, tables), `tips` (the
+error `tip:` handler and clap usage-error rewriting), `spec` (colour/pid/output parsing and the
+catalogue), `session` (device resolution: reads take the first match, writes refuse ambiguity),
+`reading` (reads over `n2_device::read`). Command reference: `docs/CLI.md`. Tests drive the real
+grammar against a phantom Naga (`testing`, `e2e`).

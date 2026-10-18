@@ -1,0 +1,395 @@
+//! Typed READ decoders. These hold the semantics of a reply; the command codes come from the
+//! device definition, so they generalize across devices exposing the same capability. Nothing in
+//! here writes: every call is a getter.
+
+use crate::Device;
+use anyhow::{Result, bail, ensure};
+use n2_data::{DpiStage, Store};
+use n2_wire::{ARGS_LEN, ledger};
+
+/// Per-stage record stride in the DPI stage table body: `{stage_id, X_hi, X_lo, Y_hi, Y_lo, 0, 0}`.
+pub const DPI_STAGE_STRIDE: usize = 7;
+/// Size of the DPI stage table payload (header `[store, active, count]` + five 7-byte records).
+pub const DPI_STAGES_SIZE: u8 = 0x26;
+/// The most stages the firmware table holds.
+pub const MAX_DPI_STAGES: usize = (DPI_STAGES_SIZE as usize - 3) / DPI_STAGE_STRIDE;
+
+/// What a button does in firmware: the 7-byte function record `[category, len, data x5]`, the tail
+/// of the `02/0C` payload. This crate moves the bytes; constructors for meaningful records live with
+/// the bindings crate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ButtonRecord(pub [u8; 7]);
+
+/// Firmware version, e.g. `1.02`.
+pub fn firmware(dev: &Device) -> Result<String> {
+    let a = dev.run("firmware_version")?;
+    Ok(format!("{}.{:02}", a[0], a[1]))
+}
+
+/// The unit serial: the leading run of printable ASCII.
+pub fn serial(dev: &Device) -> Result<String> {
+    Ok(printable_prefix(&dev.run("serial")?))
+}
+
+/// The leading run of printable ASCII in a reply body (how serial strings are framed).
+pub(crate) fn printable_prefix(a: &[u8]) -> String {
+    a.iter()
+        .take_while(|&&b| (0x20..0x7F).contains(&b))
+        .map(|&b| char::from(b))
+        .collect()
+}
+
+/// Battery charge as a percentage (the device reports 0..=255 in byte 1).
+pub fn battery_percent(dev: &Device) -> Result<u8> {
+    let a = dev.run("battery_level")?;
+    Ok(((u32::from(a[1]) * 100 + 127) / 255) as u8)
+}
+
+/// Whether the device is charging (byte 1 of `07/84`).
+pub fn charging(dev: &Device) -> Result<bool> {
+    Ok(dev.run("charging_status")?[1] != 0)
+}
+
+/// The device mode byte (`0x00` firmware, `0x03` driver).
+pub fn device_mode(dev: &Device) -> Result<u8> {
+    Ok(dev.exec_dynamic(
+        ledger::DEVICE_MODE_GET.class,
+        ledger::DEVICE_MODE_GET.id,
+        ledger::DEVICE_MODE_GET.size,
+        &[],
+    )?[0])
+}
+
+/// Current sensitivity `(x, y)`, from the volatile plane.
+pub fn dpi(dev: &Device) -> Result<(u16, u16)> {
+    dpi_in(dev, Store::Volatile)
+}
+
+/// Current sensitivity `(x, y)` from the given plane. Reply: `[varstore, X_hi, X_lo, Y_hi, Y_lo]`.
+pub fn dpi_in(dev: &Device, store: Store) -> Result<(u16, u16)> {
+    let a = dev.run_args("dpi", &[store.byte()])?;
+    ensure!(
+        a[0] == store.byte(),
+        "DPI read asked the {store:?} plane but the device answered varstore {:#04x}",
+        a[0]
+    );
+    Ok((
+        u16::from_be_bytes([a[1], a[2]]),
+        u16::from_be_bytes([a[3], a[4]]),
+    ))
+}
+
+/// The configured DPI stage list and which stage is active.
+#[derive(Debug, PartialEq)]
+pub struct DpiTable {
+    /// 0-based active stage, when the device reported one.
+    pub active: Option<u8>,
+    pub stages: Vec<DpiStage>,
+}
+
+/// Decode a DPI stage-table reply `[varstore, active(1-based), count, {id, X, Y, 0, 0} * count]`.
+/// Zero-DPI records (empty hardware slots) are skipped and an out-of-range `count` is clamped to
+/// what the buffer holds. A wire 0 in the active byte means "none reported".
+#[must_use]
+pub fn decode_dpi_table(s: &[u8]) -> DpiTable {
+    if s.len() < 3 {
+        return DpiTable {
+            active: None,
+            stages: Vec::new(),
+        };
+    }
+    let active = s.get(1).copied().filter(|&b| b > 0).map(|b| b - 1);
+    let mut stages = Vec::new();
+    for i in 0..usize::from(s[2]).min(MAX_DPI_STAGES) {
+        let off = 3 + i * DPI_STAGE_STRIDE;
+        let Some(rec) = s.get(off..off + 5) else {
+            break;
+        };
+        let (x, y) = (
+            u16::from_be_bytes([rec[1], rec[2]]),
+            u16::from_be_bytes([rec[3], rec[4]]),
+        );
+        if x > 0 {
+            stages.push(DpiStage { x, y });
+        }
+    }
+    DpiTable { active, stages }
+}
+
+/// Read the user's CONFIGURED stage list (`04/86`) from `store`'s plane.
+pub fn dpi_stages(dev: &Device, store: Store) -> Result<DpiTable> {
+    let (c, i) = (
+        ledger::DPI_STAGES_ACTIVE_GET.class,
+        ledger::DPI_STAGES_ACTIVE_GET.id,
+    );
+    let spec = dev
+        .def
+        .command("dpi_stages_active")
+        .or_else(|| dev.def.command("dpi_stages"));
+    let (c, i) = spec.map_or((c, i), |s| (s.class, s.id));
+    Ok(decode_dpi_table(&dev.exec_dynamic(
+        c,
+        i,
+        DPI_STAGES_SIZE,
+        &[store.byte()],
+    )?))
+}
+
+/// Legacy polling rate in Hz: the device reports a divisor of 1000.
+pub fn polling_hz(dev: &Device) -> Result<u32> {
+    let div = u32::from(dev.run("polling_rate")?[0]);
+    Ok(1000u32.checked_div(div).unwrap_or(0))
+}
+
+/// Hi-res polling code to Hz (OpenRazer polling2). Unknown codes are 0.
+#[must_use]
+pub fn polling2_code_to_hz(code: u8) -> u32 {
+    match code {
+        0x01 => 8000,
+        0x02 => 4000,
+        0x04 => 2000,
+        0x08 => 1000,
+        0x10 => 500,
+        0x20 => 250,
+        0x40 => 125,
+        _ => 0,
+    }
+}
+
+/// Hi-res polling rate, when the device has that command and reports a known code.
+#[must_use]
+pub fn polling_hz_hires(dev: &Device) -> Option<u32> {
+    let hz = polling2_code_to_hz(dev.run("polling2").ok()?[0]);
+    (hz > 0).then_some(hz)
+}
+
+/// Lighting brightness as a percentage (reply byte 2 is raw 0..=255).
+pub fn brightness_percent(dev: &Device) -> Result<u8> {
+    let a = dev.run("brightness")?;
+    Ok(((u32::from(a[2]) * 100 + 127) / 255) as u8)
+}
+
+/// The onboard pool accounting (`06/8E`).
+pub struct Storage {
+    pub max_bytes: u32,
+    pub avail_bytes: u32,
+    pub recycle_bytes: u32,
+    pub max_macros: u8,
+}
+
+impl Storage {
+    /// Free = immediately available + reclaimable.
+    #[must_use]
+    pub fn free_bytes(&self) -> u32 {
+        self.avail_bytes.saturating_add(self.recycle_bytes)
+    }
+
+    #[must_use]
+    pub fn used_bytes(&self) -> u32 {
+        self.max_bytes.saturating_sub(self.free_bytes())
+    }
+
+    #[must_use]
+    pub fn pct_remaining(&self) -> u32 {
+        (u64::from(self.free_bytes()) * 100)
+            .checked_div(u64::from(self.max_bytes))
+            .map_or(0, |p| p as u32)
+    }
+}
+
+/// Read the storage pool: `[vs, MaxMacros, MaxStorage(4 BE), Avail(4 BE), Recycle(4 BE)]`.
+pub fn storage(dev: &Device) -> Result<Storage> {
+    let a = dev.run("storage_info")?;
+    Ok(Storage {
+        max_macros: a[1],
+        max_bytes: u32::from_be_bytes([a[2], a[3], a[4], a[5]]),
+        avail_bytes: u32::from_be_bytes([a[6], a[7], a[8], a[9]]),
+        recycle_bytes: u32::from_be_bytes([a[10], a[11], a[12], a[13]]),
+    })
+}
+
+/// Every physical button id the firmware lists (`02/84`: `[count, id ...]`). The opcode is only
+/// documented upstream, not hardware-confirmed here.
+pub fn button_table(dev: &Device) -> Result<Vec<u8>> {
+    let op = ledger::BUTTON_TABLE_GET;
+    let a = dev.exec_dynamic(op.class, op.id, 0x20, &[])?;
+    let n = usize::from(a[0]).min(ARGS_LEN - 1);
+    Ok(a[1..=n].to_vec())
+}
+
+/// Read one button's function from `profile` (0 = the volatile direct profile, 1..5 onboard),
+/// on the HyperShift layer or not. The echoed `[profile, button, shift]` header must match.
+pub fn button_function(
+    dev: &Device,
+    profile: u8,
+    button: u8,
+    hypershift: bool,
+) -> Result<ButtonRecord> {
+    let op = ledger::BUTTON_FUNCTION_GET;
+    let shift = u8::from(hypershift);
+    let a = dev.exec_dynamic(op.class, op.id, op.size, &[profile, button, shift])?;
+    if a[0] != profile || a[1] != button || a[2] != shift {
+        bail!(
+            "button {button:#04x} read-back echoed {:02x?}, not the button asked for",
+            &a[..3]
+        );
+    }
+    let mut r = [0u8; 7];
+    r.copy_from_slice(&a[3..10]);
+    Ok(ButtonRecord(r))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::testutil::{naga_over, widow_over};
+    use n2_testkit::MockDevice;
+    use std::sync::Arc;
+
+    #[test]
+    fn decodes_the_scalar_reads() {
+        let m = Arc::new(
+            MockDevice::razer(0xA7, "n")
+                .answering(0x00, 0x81, &[1, 2])
+                .answering(0x00, 0x82, b"IO1735F09002641\0\0junk")
+                .answering(0x07, 0x80, &[0, 128])
+                .answering(0x07, 0x84, &[0, 1])
+                .answering(0x00, 0x84, &[3, 0])
+                .answering(0x04, 0x85, &[0, 0x0F, 0xA0, 0x0F, 0xA0])
+                .answering(0x00, 0x85, &[2])
+                .answering(0x00, 0xC0, &[0x04])
+                .answering(0x0F, 0x84, &[0, 4, 255]),
+        );
+        let d = naga_over(&m);
+        assert_eq!(firmware(&d).unwrap(), "1.02");
+        assert_eq!(serial(&d).unwrap(), "IO1735F09002641");
+        assert_eq!(battery_percent(&d).unwrap(), 50);
+        assert!(charging(&d).unwrap());
+        assert_eq!(device_mode(&d).unwrap(), 3);
+        assert_eq!(dpi(&d).unwrap(), (4000, 4000));
+        assert_eq!(polling_hz(&d).unwrap(), 500);
+        assert_eq!(polling_hz_hires(&d), Some(2000));
+        assert_eq!(brightness_percent(&d).unwrap(), 100);
+    }
+
+    #[test]
+    fn dpi_read_checks_the_plane_it_asked_for() {
+        let m =
+            Arc::new(MockDevice::razer(0xA7, "n").answering(0x04, 0x85, &[1, 0, 0x64, 0, 0x64]));
+        let d = naga_over(&m);
+        let e = dpi_in(&d, Store::Volatile).unwrap_err();
+        assert!(e.to_string().contains("varstore"), "{e}");
+        assert_eq!(dpi_in(&d, Store::Persist).unwrap(), (100, 100));
+        assert_eq!(
+            m.args_sent(4, 0x85)[1][0],
+            1,
+            "the plane is passed as the getter argument"
+        );
+    }
+
+    #[test]
+    fn unknown_polling2_code_is_not_a_rate() {
+        let m = Arc::new(MockDevice::razer(0xA7, "n").answering(0x00, 0xC0, &[0x03]));
+        assert_eq!(polling_hz_hires(&naga_over(&m)), None);
+        assert_eq!(polling2_code_to_hz(0x01), 8000);
+        assert_eq!(polling2_code_to_hz(0x40), 125);
+        let widow = Arc::new(MockDevice::razer(0x221, "k"));
+        assert_eq!(
+            polling_hz_hires(&widow_over(&widow)),
+            None,
+            "no polling2 command at all"
+        );
+    }
+
+    #[test]
+    fn dpi_table_decoding_skips_empty_slots_and_clamps() {
+        let mut t = vec![0u8; 38];
+        t[1] = 2; // 1-based active
+        t[2] = 3;
+        for (i, (x, y)) in [(800u16, 800u16), (0, 0), (30000, 6400)]
+            .into_iter()
+            .enumerate()
+        {
+            let o = 3 + i * 7;
+            t[o] = i as u8 + 1;
+            t[o + 1..o + 3].copy_from_slice(&x.to_be_bytes());
+            t[o + 3..o + 5].copy_from_slice(&y.to_be_bytes());
+        }
+        let table = decode_dpi_table(&t);
+        assert_eq!(table.active, Some(1));
+        assert_eq!(
+            table.stages,
+            vec![DpiStage::symmetric(800), DpiStage { x: 30000, y: 6400 }]
+        );
+        t[2] = 200; // lying count
+        assert_eq!(decode_dpi_table(&t).stages.len(), 2);
+        assert_eq!(
+            decode_dpi_table(&[]),
+            DpiTable {
+                active: None,
+                stages: vec![]
+            }
+        );
+        t[1] = 0;
+        assert_eq!(decode_dpi_table(&t).active, None);
+        assert_eq!(MAX_DPI_STAGES, 5);
+    }
+
+    #[test]
+    fn dpi_stages_reads_the_configured_list_from_the_asked_plane() {
+        let mut body = vec![0u8, 1, 2];
+        body.extend_from_slice(&[
+            1, 0x03, 0x20, 0x03, 0x20, 0, 0, 2, 0x75, 0x30, 0x75, 0x30, 0, 0,
+        ]);
+        let m = Arc::new(MockDevice::razer(0xA7, "n").answering(0x04, 0x86, &body));
+        let t = dpi_stages(&naga_over(&m), Store::Persist).unwrap();
+        assert_eq!(t.active, Some(0));
+        assert_eq!(
+            t.stages,
+            vec![DpiStage::symmetric(800), DpiStage::symmetric(30000)]
+        );
+        assert_eq!(m.args_sent(4, 0x86)[0][0], 1);
+    }
+
+    #[test]
+    fn storage_and_button_reads() {
+        let mut info = vec![0u8, 8];
+        info.extend_from_slice(&1000u32.to_be_bytes());
+        info.extend_from_slice(&300u32.to_be_bytes());
+        info.extend_from_slice(&100u32.to_be_bytes());
+        let m = Arc::new(
+            MockDevice::razer(0xA7, "n")
+                .answering(0x06, 0x8E, &info)
+                .answering(0x02, 0x84, &[3, 0x40, 0x41, 0x42])
+                .answering(0x02, 0x8C, &[0, 0x40, 0, 2, 1, 0, 0x1E, 0, 0, 0]),
+        );
+        let d = naga_over(&m);
+        let s = storage(&d).unwrap();
+        assert_eq!(
+            (
+                s.max_bytes,
+                s.free_bytes(),
+                s.used_bytes(),
+                s.pct_remaining(),
+                s.max_macros
+            ),
+            (1000, 400, 600, 40, 8)
+        );
+        assert_eq!(button_table(&d).unwrap(), vec![0x40, 0x41, 0x42]);
+        let r = button_function(&d, 0, 0x40, false).unwrap();
+        assert_eq!(r, ButtonRecord([2, 1, 0, 0x1E, 0, 0, 0]));
+        let e = button_function(&d, 0, 0x41, false).unwrap_err();
+        assert!(e.to_string().contains("not the button asked for"), "{e}");
+        assert_eq!(
+            Storage {
+                max_bytes: 0,
+                avail_bytes: 0,
+                recycle_bytes: 0,
+                max_macros: 0
+            }
+            .pct_remaining(),
+            0
+        );
+    }
+}
