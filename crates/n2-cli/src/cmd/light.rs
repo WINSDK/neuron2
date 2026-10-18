@@ -1,7 +1,7 @@
 //! `light`: a static colour, saved looks, and per-key maps.
 
-use super::{Ctx, store_for};
 use crate::cli::{LightCmd, LookCmd};
+use crate::cmd::{Ctx, store_for};
 use crate::out::{Out, add_line};
 use crate::spec::parse_colour;
 use crate::tips::nearest;

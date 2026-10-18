@@ -1,8 +1,8 @@
 //! `profile`: named bundles of onboard settings, saved in the run root and written to the device
 //! as one. Capture, diff and backup read the device; apply writes through the gate.
 
-use super::Ctx;
 use crate::cli::ProfileCmd;
+use crate::cmd::Ctx;
 use crate::out::{Out, add_line, pid_hex};
 use crate::tips::nearest;
 use anyhow::{Context, Result, bail};
@@ -195,7 +195,7 @@ fn save(ctx: &Ctx<'_>, name: &str, look: Option<&str>, persist: bool) -> Result<
         "captured the live session settings; pass --persist to capture the onboard ones".to_string()
     });
     if let Some(l) = look {
-        p.look = Some(super::light::load_look(l)?);
+        p.look = Some(crate::cmd::light::load_look(l)?);
     }
     if p.is_empty() {
         bail!("{} reported nothing to save", d.def.name);

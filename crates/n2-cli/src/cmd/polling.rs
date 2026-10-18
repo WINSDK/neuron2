@@ -1,6 +1,6 @@
 //! `polling`: the report rate in Hz.
 
-use super::{Ctx, verdict};
+use crate::cmd::{Ctx, verdict};
 use crate::out::Out;
 use anyhow::{Result, bail};
 use n2_data::{Capability, DeviceDef, ErrorKind, Subject};

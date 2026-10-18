@@ -1,6 +1,6 @@
 //! `brightness`: lighting brightness in percent.
 
-use super::{Ctx, store_for, verdict};
+use crate::cmd::{Ctx, store_for, verdict};
 use crate::out::Out;
 use anyhow::Result;
 use n2_data::Capability;

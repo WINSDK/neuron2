@@ -1,7 +1,7 @@
 //! `bind`: what a button on the device does, written to the device's own memory.
 
-use super::{Ctx, verdict};
 use crate::cli::BindCmd;
+use crate::cmd::{Ctx, verdict};
 use crate::out::{Out, add_line, pid_hex, table};
 use crate::spec;
 use anyhow::{Result, bail};

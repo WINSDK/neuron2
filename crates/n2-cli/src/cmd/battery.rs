@@ -1,6 +1,6 @@
 //! `battery`: charge level and charging state (read-only).
 
-use super::Ctx;
+use crate::cmd::Ctx;
 use crate::out::Out;
 use anyhow::Result;
 use n2_data::Capability;

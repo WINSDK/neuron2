@@ -1,7 +1,7 @@
 //! `dpi`: the active sensitivity, and the stage list the DPI button cycles through.
 
-use super::{Ctx, store_for, verdict};
 use crate::cli::{DpiArgs, DpiCmd};
+use crate::cmd::{Ctx, store_for, verdict};
 use crate::out::Out;
 use anyhow::{Result, bail};
 use n2_data::{Capability, DpiStage, ErrorKind, Store, Subject};

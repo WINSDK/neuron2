@@ -1,7 +1,7 @@
 //! `setup`: prepare first use. Creates the data directories, lists the hardware, checks that each
 //! recognised device can be opened, and (with `--adopt`) learns unknown ones.
 
-use super::{Ctx, device};
+use crate::cmd::{Ctx, device};
 use crate::out::{Out, pid_hex};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};

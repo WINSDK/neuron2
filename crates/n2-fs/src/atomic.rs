@@ -108,7 +108,7 @@ mod windows {
 
     /// Publish `tmp` over existing `dest` with `ReplaceFileW` (carries dest ACL/attributes),
     /// retrying the transient errors indexers and antivirus filters cause.
-    pub(super) fn publish_replace(tmp: &Path, dest: &Path) -> std::io::Result<()> {
+    pub(in crate::atomic) fn publish_replace(tmp: &Path, dest: &Path) -> std::io::Result<()> {
         let (dest_w, tmp_w) = (wide(dest), wide(tmp));
         let mut last = None;
         for _ in 0..RETRIES {

@@ -1,7 +1,7 @@
 //! `list`, `info`, `discover`, `adopt`: which devices are there and what do they say about
 //! themselves. Everything here is read-only except `adopt`, which writes plain config files.
 
-use super::Ctx;
+use crate::cmd::Ctx;
 use crate::out::{Out, pid_hex};
 use anyhow::{Context, Result};
 use n2_data::Capability;

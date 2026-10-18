@@ -229,3 +229,9 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   of the `.lighting.as_ref().context(..)` lookup. Kept as plain field access, on purpose:
   `Button.0` (the public id; the device layer and `DeviceDef::button` take a `u8` because they
   cannot see `Button`), `Op.name` / `def.name` / `spec.id` (a struct's own natural data).
+- imports (owner addition): 13 relative paths in non-test code became crate-relative - 10 in
+  n2-cli `cmd/*` (`use super::{Ctx, ..}` -> `use crate::cmd::{..}`, one `super::light::load_look`
+  call), 2 in n2-settings `look.rs` serde helper modules (`use super::{Repr, Rgb}` ->
+  `crate::look::Repr` + `n2_data::Rgb`), 1 visibility in n2-fs `atomic.rs`
+  (`pub(super)` -> `pub(in crate::atomic)`). No `self::` paths existed. What remains is only
+  `use super::*;` inside `#[cfg(test)]` modules.

@@ -145,7 +145,8 @@ impl Look {
 
 /// `Option<Rgb>` as a `"#rrggbb"` string; also reads a `{ r, g, b }` table.
 mod colour_opt {
-    use super::{Repr, Rgb};
+    use crate::look::Repr;
+    use n2_data::Rgb;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     // serde's `with` fixes this signature.
@@ -166,7 +167,8 @@ mod colour_opt {
 
 /// `BTreeMap<u16, Rgb>` with string keys and `"#rrggbb"` values.
 mod key_map {
-    use super::{Repr, Rgb};
+    use crate::look::Repr;
+    use n2_data::Rgb;
     use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
     use std::collections::BTreeMap;
 
