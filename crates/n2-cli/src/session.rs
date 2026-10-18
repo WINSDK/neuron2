@@ -4,7 +4,7 @@
 use crate::out::pid_hex;
 use anyhow::{Context, Result, bail};
 use n2_data::{Capability, DeviceDef};
-use n2_device::{Connected, Device, RAZER_FEATURE_LEN, RAZER_VID, Registry};
+use n2_device::{Connected, Device, Registry, is_razer_control_pipe};
 use n2_transport::HidDeviceInfo;
 use std::borrow::Cow;
 
@@ -18,7 +18,7 @@ pub fn unknown(reg: &Registry) -> Result<Vec<(HidDeviceInfo, String)>> {
     let infos = n2_transport::enumerate().context("enumerating HID devices")?;
     let mut out: Vec<(HidDeviceInfo, String)> = Vec::new();
     for i in infos {
-        if i.vid != RAZER_VID || i.feature_len != RAZER_FEATURE_LEN || reg.knows_pid(i.vid, i.pid) {
+        if !is_razer_control_pipe(&i) || reg.knows_pid(i.vid, i.pid) {
             continue;
         }
         if out.iter().any(|(j, _)| j.pid == i.pid) {

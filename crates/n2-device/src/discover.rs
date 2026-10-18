@@ -3,7 +3,7 @@
 //! devices reveal two different feature suites from this one routine.
 
 use crate::wire_exec::{PollPolicy, read_exec};
-use crate::{RAZER_FEATURE_LEN, RAZER_VID};
+use crate::is_razer_control_pipe;
 use n2_transport::Transport;
 use n2_wire::ARGS_LEN;
 use std::collections::BTreeSet;
@@ -115,7 +115,7 @@ pub fn discover_with(policy: PollPolicy) -> Vec<DeviceFp> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for info in infos {
-        if info.vid != RAZER_VID || info.feature_len != RAZER_FEATURE_LEN {
+        if !is_razer_control_pipe(&info) {
             continue;
         }
         if !seen.insert((info.pid, info.usage_page, info.usage)) {

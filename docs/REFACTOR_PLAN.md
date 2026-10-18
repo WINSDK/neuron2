@@ -120,3 +120,6 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   the visibility rule. The `pub use n2_device::ButtonRecord` hack went with the crate.
 - S2: done (kept n2-data, deleted the re-export). Every n2-data type is imported from `n2_data`
   only; the one stray `n2_device::DeviceDef` import (n2-cli `session.rs`) was fixed.
+- D9: done. `n2_device::is_razer_control_pipe(&HidDeviceInfo)`; used by `discover`, `synth`
+  (its private `claimed` is gone) and the CLI (`unknown`, `discover`). `Device::open` keeps its
+  def-specific test (`def.vendor_id` + the def's control triple): it is not the generic predicate.

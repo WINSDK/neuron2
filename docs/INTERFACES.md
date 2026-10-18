@@ -122,6 +122,7 @@ unknown opcodes answer status 5 (unsupported).
 
 ```rust
 pub const RAZER_VID: u16 = 0x1532; pub const RAZER_FEATURE_LEN: u16 = 91;
+pub fn is_razer_control_pipe(&HidDeviceInfo) -> bool;   // vid == RAZER_VID && feature_len == 91: the one spelling (D9)
 // n2-data types are NOT re-exported: import DeviceDef, Capability, Store, Rgb, ... from n2_data (S2).
 pub struct Registry { pub devices: Vec<DeviceDef> }
 impl Registry {

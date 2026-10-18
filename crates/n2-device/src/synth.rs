@@ -18,7 +18,7 @@
 //!   comes from the era heuristic below and is a one-line config fix when a board disagrees.
 
 use crate::wire_exec::{PollPolicy, read_exec};
-use crate::{RAZER_FEATURE_LEN, RAZER_VID, Registry};
+use crate::{RAZER_FEATURE_LEN, Registry, is_razer_control_pipe};
 use anyhow::{Context, Result};
 use n2_data::{
     CommandSpec, ControlInterface, DefOrigin, DeviceDef, LightingDef, LightingProtocol, Mode,
@@ -627,11 +627,6 @@ pub struct Adoption {
     pub skipped: Vec<String>,
 }
 
-/// Is `i` a Razer `razer_report` control pipe, the only kind this tool can synthesize?
-fn claimed(i: &HidDeviceInfo) -> bool {
-    i.vid == RAZER_VID && i.feature_len == RAZER_FEATURE_LEN
-}
-
 /// Find every connected Razer `razer_report` pipe the registry does NOT recognize, synthesize a def
 /// for it, and write `devices/auto/razer-<pid>.toml`. Existing files are never overwritten (a
 /// present-but-unloadable one is reported in `skipped`). Per-device failures skip that device only;
@@ -640,7 +635,7 @@ pub fn adopt_unknown(reg: &Registry) -> Result<Adoption> {
     let infos = n2_transport::enumerate().context("HID enumeration failed")?;
     let mut out = Adoption::default();
     let mut tried: Vec<u16> = Vec::new();
-    for i in infos.iter().filter(|i| claimed(i)) {
+    for i in infos.iter().filter(|i| is_razer_control_pipe(i)) {
         if reg.knows_pid(i.vid, i.pid) || tried.contains(&i.pid) {
             continue;
         }
@@ -691,7 +686,7 @@ pub fn unknown_present(reg: &Registry) -> Vec<u16> {
     };
     let mut pids: Vec<u16> = infos
         .iter()
-        .filter(|i| claimed(i) && !reg.knows_pid(i.vid, i.pid))
+        .filter(|i| is_razer_control_pipe(i) && !reg.knows_pid(i.vid, i.pid))
         .map(|i| i.pid)
         .collect();
     pids.sort_unstable();

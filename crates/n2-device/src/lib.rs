@@ -38,3 +38,37 @@ pub use writes::{WriteGate, set_writes_paused, writes_paused};
 pub const RAZER_VID: u16 = 0x1532;
 /// HID feature report length of the `razer_report` control pipe (1 report-id byte + 90).
 pub const RAZER_FEATURE_LEN: u16 = 91;
+
+/// Is `info` a Razer `razer_report` control pipe (Razer vendor id, 91-byte feature report)? The
+/// one spelling of that test: discovery, adoption and "unknown device" listings all use it.
+#[must_use]
+pub fn is_razer_control_pipe(info: &n2_transport::HidDeviceInfo) -> bool {
+    info.vid == RAZER_VID && info.feature_len == RAZER_FEATURE_LEN
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_control_pipe_is_razer_and_91_bytes() {
+        let mut i = n2_transport::HidDeviceInfo {
+            vid: RAZER_VID,
+            pid: 0xA7,
+            usage_page: 1,
+            usage: 2,
+            feature_len: RAZER_FEATURE_LEN,
+            input_len: 0,
+            output_len: 0,
+            path: n2_transport::DevicePath::from_native("x"),
+            product: String::new(),
+        };
+        assert!(is_razer_control_pipe(&i));
+        i.feature_len = 64;
+        assert!(!is_razer_control_pipe(&i));
+        i.feature_len = RAZER_FEATURE_LEN;
+        i.vid = 0x046D;
+        assert!(!is_razer_control_pipe(&i));
+    }
+}

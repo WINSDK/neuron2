@@ -7,7 +7,7 @@ use crate::{reading, session};
 use anyhow::{Context, Result};
 use n2_data::Capability;
 use n2_device::synth::{self, SynthCtx};
-use n2_device::{Device, RAZER_FEATURE_LEN, RAZER_VID};
+use n2_device::{Device, RAZER_VID, is_razer_control_pipe};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -122,7 +122,7 @@ pub fn discover(ctx: &Ctx<'_>) -> Result<Out> {
     let mut rows = Vec::new();
     let mut lines = Vec::new();
     for i in infos.iter().filter(|i| i.vid == RAZER_VID) {
-        let control = i.feature_len == RAZER_FEATURE_LEN;
+        let control = is_razer_control_pipe(i);
         let def = ctx
             .reg
             .find_for_pipe(i)
