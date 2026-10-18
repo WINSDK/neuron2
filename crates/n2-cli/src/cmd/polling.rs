@@ -7,10 +7,8 @@ use crate::session::{self, Intent, Need};
 use anyhow::{Result, bail};
 use n2_data::{Capability, DeviceDef};
 use n2_writes::WriteGate;
+use n2_writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
 use serde_json::json;
-
-const LEGACY: [u32; 4] = [125, 250, 500, 1000];
-const HIRES: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
 
 /// The rates this device's definition lets us write.
 #[must_use]

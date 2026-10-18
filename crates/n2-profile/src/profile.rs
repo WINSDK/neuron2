@@ -1,13 +1,8 @@
 use n2_bindings::BindingSet;
 use n2_data::{Capability, DeviceDef};
 use n2_lighting::Look;
+use n2_writes::payload::{DPI_MAX, DPI_MIN, HIRES_POLLING_HZ as POLLING_RATES, MAX_DPI_STAGES};
 use serde::{Deserialize, Serialize};
-
-pub const DPI_MIN: u16 = 100;
-pub const DPI_MAX: u16 = 45_000;
-/// Razer firmware keeps at most five DPI stages.
-pub const MAX_DPI_STAGES: usize = 5;
-pub const POLLING_RATES: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
 
 /// A saved bundle of settings. Every field is optional: a profile only touches what it sets.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

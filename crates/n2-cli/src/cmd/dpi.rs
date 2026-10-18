@@ -8,10 +8,8 @@ use crate::session::{self, Intent, Need};
 use anyhow::{Result, bail};
 use n2_data::{Capability, DpiStage, Store};
 use n2_writes::WriteGate;
+use n2_writes::payload::MAX_DPI_STAGES as MAX_STAGES;
 use serde_json::json;
-
-/// Most stages the firmware table holds.
-pub const MAX_STAGES: usize = 5;
 
 pub fn run(ctx: &Ctx<'_>, args: DpiArgs) -> Result<Out> {
     match args.action {

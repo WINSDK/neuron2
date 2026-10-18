@@ -97,3 +97,7 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   puts the prior mode back on drop (best effort, skipped while paused). `set_device_mode` /
   `release_custody` clear that memo. Not verified on hardware: whether the BlackWidow keeps a
   host-written static colour after returning to firmware mode.
+- C3: done. `n2_writes::payload` (now `n2_device::writes::payload`) owns `DPI_MIN/DPI_MAX`,
+  `MAX_DPI_STAGES` (re-exported from `read`), `LEGACY_POLLING_HZ`, `HIRES_POLLING_HZ`; profile
+  range checks and the CLI (clap ranges, stage count, polling tiers) use them. CLI behaviour change
+  (intended by the item): `neuron2 dpi` / `dpi stages` now accept 100..=45000 (was 100..=30000).

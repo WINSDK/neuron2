@@ -3,6 +3,12 @@
 use crate::spec::{self, Topic};
 use clap::{Args, Parser, Subcommand};
 use n2_bindings::Button;
+use n2_writes::payload::{DPI_MAX, DPI_MIN, MAX_DPI_STAGES};
+
+/// The DPI range the writer accepts, as a clap range.
+fn dpi_range() -> std::ops::RangeInclusive<i64> {
+    i64::from(DPI_MIN)..=i64::from(DPI_MAX)
+}
 
 fn pid_arg(s: &str) -> Result<u16, String> {
     spec::parse_pid(s).map_err(|e| e.to_string())
@@ -94,11 +100,11 @@ pub struct AdoptArgs {
 #[derive(Args)]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct DpiArgs {
-    /// DPI to set, 100 to 30000; omit to read
-    #[arg(value_parser = clap::value_parser!(u16).range(100..=30000))]
+    /// DPI to set, 100 to 45000; omit to read
+    #[arg(value_parser = clap::value_parser!(u16).range(dpi_range()))]
     pub value: Option<u16>,
     /// vertical DPI when it differs from the horizontal one
-    #[arg(long, value_parser = clap::value_parser!(u16).range(100..=30000))]
+    #[arg(long, value_parser = clap::value_parser!(u16).range(dpi_range()))]
     pub y: Option<u16>,
     /// session only: do not write to onboard memory
     #[arg(long)]
@@ -112,7 +118,7 @@ pub enum DpiCmd {
     /// The stage list (what the DPI button cycles): show, or replace with the values given
     Stages {
         /// 1 to 5 DPI values; omit to read
-        #[arg(value_parser = clap::value_parser!(u16).range(100..=30000), num_args = 0..=5)]
+        #[arg(value_parser = clap::value_parser!(u16).range(dpi_range()), num_args = 0..=MAX_DPI_STAGES)]
         values: Vec<u16>,
         /// which stage is active, counting from 1
         #[arg(long, default_value_t = 1)]
@@ -328,7 +334,8 @@ mod tests {
         };
         assert_eq!((values, active, volatile), (vec![400, 800, 1600], 2, false));
         assert!(parse(&["dpi", "50"]).is_err(), "below the floor");
-        assert!(parse(&["dpi", "31000"]).is_err(), "above the ceiling");
+        assert!(parse(&["dpi", "45001"]).is_err(), "above the ceiling");
+        assert!(parse(&["dpi", "40000"]).is_ok(), "the writer's range, not a narrower one");
         assert!(
             parse(&["dpi", "stages", "100", "200", "300", "400", "500", "600"]).is_err(),
             "at most 5 stages"

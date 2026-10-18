@@ -67,7 +67,7 @@ says how to fix access if not), and with `--adopt` learns unknown devices.
 ## Settings
 
 ### `dpi [VALUE] [--y Y] [--volatile]`
-No value reads. `VALUE` is 100 to 30000; `--y` sets a different vertical DPI.
+No value reads. `VALUE` is 100 to 45000 (the same range profiles accept); `--y` sets a different vertical DPI.
 JSON: `{"x","y","requested":{x,y}|null,"verified":bool|null}`.
 
 ### `dpi stages [VALUES...] [--active N] [--volatile]`

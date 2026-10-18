@@ -3,12 +3,19 @@
 
 use anyhow::{Result, bail};
 use n2_data::{DpiStage, Store};
-use n2_device::read::{DPI_STAGE_STRIDE, DPI_STAGES_SIZE, MAX_DPI_STAGES};
+use n2_device::read::{DPI_STAGE_STRIDE, DPI_STAGES_SIZE};
+
+pub use n2_device::read::MAX_DPI_STAGES;
 
 /// Lowest DPI the gate will write (Razer sensors do not go below 100).
 pub const DPI_MIN: u16 = 100;
-/// Highest DPI the gate will write.
+/// Highest DPI the gate will write. The single source of the DPI range: profiles and the command
+/// line use these constants too.
 pub const DPI_MAX: u16 = 45_000;
+/// The polling rates the legacy divisor command (`00/05`) can express.
+pub const LEGACY_POLLING_HZ: [u32; 4] = [125, 250, 500, 1000];
+/// The polling rates the hi-res command (`00/40`) can express.
+pub const HIRES_POLLING_HZ: [u32; 7] = [125, 250, 500, 1000, 2000, 4000, 8000];
 
 /// Reject a DPI value outside what Razer hardware accepts.
 pub fn check_dpi(x: u16, y: u16) -> Result<()> {
@@ -197,6 +204,11 @@ mod tests {
             assert_eq!(polling2_code(hz), Some(c));
         }
         assert_eq!(polling2_code(3000), None);
+        // The tier lists are exactly the rates the encoders accept.
+        for hz in (0..=9000).step_by(125) {
+            assert_eq!(polling_divisor(hz).is_some(), LEGACY_POLLING_HZ.contains(&hz), "{hz}");
+            assert_eq!(polling2_code(hz).is_some(), HIRES_POLLING_HZ.contains(&hz), "{hz}");
+        }
         // The write codes invert through the read decoder.
         for hz in [8000, 4000, 2000, 1000, 500, 250, 125] {
             assert_eq!(
