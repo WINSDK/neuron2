@@ -114,6 +114,7 @@ dependencies = [
 name = "n2-data"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "serde",
 ]
 

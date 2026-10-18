@@ -33,7 +33,9 @@ use crate::device::SetterCall;
 use crate::{ButtonRecord, Device, read};
 use anyhow::{Context, Result, bail, ensure};
 use lightwire::LightReport;
-use n2_data::{Capability, CommandSpec, DpiStage, LightingProtocol, Rgb, Store};
+use n2_data::{
+    Capability, CommandSpec, DpiStage, ErrorKind, LightingProtocol, Rgb, Store, Subject,
+};
 use n2_wire::ledger::{self, Op};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -93,7 +95,10 @@ impl Drop for WriteGate<'_> {
 impl<'a> WriteGate<'a> {
     /// Bind to `device`. Fails when writes are paused. Touches no hardware.
     pub fn new(device: &'a Device) -> Result<Self> {
-        ensure!(!writes_paused(), "writes are paused (--safe)");
+        ensure!(
+            !writes_paused(),
+            ErrorKind::Paused.error("writes are paused (--safe)")
+        );
         Ok(WriteGate {
             device,
             custody: Cell::new(false),
@@ -112,7 +117,10 @@ impl<'a> WriteGate<'a> {
     /// Start of every write: the kill-switch is re-checked (it may have flipped since `new`) and
     /// custody is taken.
     fn begin(&self) -> Result<()> {
-        ensure!(!writes_paused(), "writes are paused (--safe)");
+        ensure!(
+            !writes_paused(),
+            ErrorKind::Paused.error("writes are paused (--safe)")
+        );
         self.take_custody()
     }
 
@@ -120,9 +128,9 @@ impl<'a> WriteGate<'a> {
     /// ledger opcode. A definition names a command only to say the device has it.
     fn spec(&self, name: &str, op: Option<Op>) -> Result<&CommandSpec> {
         let def = &self.device.def;
-        let c = def
-            .command(name)
-            .with_context(|| format!("device '{}' has no '{name}' command", def.name))?;
+        let c = def.command(name).with_context(|| {
+            ErrorKind::Unsupported.error(format!("device '{}' has no '{name}' command", def.name))
+        })?;
         if let Some(op) = op {
             ensure!(
                 (c.class, c.id) == (op.class, op.id),
@@ -178,7 +186,9 @@ impl<'a> WriteGate<'a> {
         let got = read::device_mode(self.device).context("device-mode read-back failed")?;
         ensure!(
             got == mode,
-            "VERIFY FAILED on device mode: wrote {mode:#04x} but device reports {got:#04x}"
+            ErrorKind::VerifyFailed.error(format!(
+                "VERIFY FAILED on device mode: wrote {mode:#04x} but device reports {got:#04x}"
+            ))
         );
         Ok(())
     }
@@ -187,7 +197,10 @@ impl<'a> WriteGate<'a> {
 
     /// Explicitly switch the device mode (`0x00` firmware, `0x03` driver), verified.
     pub fn set_device_mode(&self, mode: u8) -> Result<()> {
-        ensure!(!writes_paused(), "writes are paused (--safe)");
+        ensure!(
+            !writes_paused(),
+            ErrorKind::Paused.error("writes are paused (--safe)")
+        );
         ensure!(
             mode == ledger::MODE_NORMAL || mode == ledger::MODE_DRIVER,
             "device mode {mode:#04x} is not 0x00 (firmware) or 0x03 (driver)"
@@ -202,7 +215,10 @@ impl<'a> WriteGate<'a> {
     /// Return the device to firmware (normal) mode now: re-enables onboard buttons and the
     /// firmware's own wake-restore. Dropping a gate that took driver custody does this too.
     pub fn release_custody(&self) -> Result<()> {
-        ensure!(!writes_paused(), "writes are paused (--safe)");
+        ensure!(
+            !writes_paused(),
+            ErrorKind::Paused.error("writes are paused (--safe)")
+        );
         self.write_mode(ledger::MODE_NORMAL)?;
         self.restore.set(None);
         Ok(())
@@ -223,12 +239,7 @@ impl<'a> WriteGate<'a> {
                 .with_context(|| format!("DPI write ({plane:?} plane) was not accepted"))?;
             let got = read::dpi_in(self.device, plane)
                 .with_context(|| format!("DPI read-back ({plane:?}) failed"))?;
-            ensure!(
-                got == (x, y),
-                "VERIFY FAILED on DPI ({plane:?} plane): wrote {x} x {y} but device reports {} x {}; write NOT trusted",
-                got.0,
-                got.1
-            );
+            ensure!(got == (x, y), ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on DPI ({plane:?} plane): wrote {x} x {y} but device reports {} x {}; write NOT trusted", got.0, got.1)));
         }
         Ok(())
     }
@@ -258,12 +269,7 @@ impl<'a> WriteGate<'a> {
             // The plane byte is not part of the compare (the getter echoes the requested plane);
             // the active index, count and every stage record are.
             let expect = &body[1..];
-            ensure!(
-                got.get(1..=expect.len()) == Some(expect),
-                "VERIFY FAILED on DPI stages ({plane:?} plane): wrote {} but device reports {}; write NOT trusted",
-                hex(expect),
-                got.get(1..=expect.len()).map_or_else(String::new, hex)
-            );
+            ensure!(got.get(1..=expect.len()) == Some(expect), ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on DPI stages ({plane:?} plane): wrote {} but device reports {}; write NOT trusted", hex(expect), got.get(1..=expect.len()).map_or_else(String::new, hex))));
         }
         Ok(())
     }
@@ -280,31 +286,34 @@ impl<'a> WriteGate<'a> {
         let use_legacy = hz <= 1000 && legacy;
         if !use_legacy && !hires {
             if hz > 1000 {
-                bail!(
+                bail!(ErrorKind::Unsupported.error(format!(
                     "{hz} Hz needs a hi-res polling device; '{}' supports at most 1000 Hz",
                     def.name
-                );
+                )));
             }
-            bail!("device '{}' cannot set its polling rate", def.name);
+            bail!(
+                ErrorKind::Unsupported
+                    .error(format!("device '{}' cannot set its polling rate", def.name))
+            );
         }
         if use_legacy {
-            let div = payload::polling_divisor(hz)
-                .with_context(|| format!("{hz} Hz is not a polling tier (125, 250, 500, 1000)"))?;
+            let div = payload::polling_divisor(hz).with_context(|| {
+                ErrorKind::BadInput(Subject::PollingRate).error(format!(
+                    "{hz} Hz is not a polling tier (125, 250, 500, 1000)"
+                ))
+            })?;
             self.spec("set_polling", Some(ledger::POLLING_SET))?;
             self.spec("polling_rate", Some(ledger::POLLING_GET))?;
             self.begin()?;
             self.send(ledger::POLLING_SET, &[div])
                 .context("polling write (0x00/0x05) was not accepted")?;
             let got = read::polling_hz(self.device).context("polling read-back failed")?;
-            ensure!(
-                got == hz,
-                "VERIFY FAILED on polling rate: wrote {hz} Hz but device reports {got} Hz; write NOT trusted"
-            );
+            ensure!(got == hz, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on polling rate: wrote {hz} Hz but device reports {got} Hz; write NOT trusted")));
         } else {
             let code = payload::polling2_code(hz).with_context(|| {
-                format!(
+                ErrorKind::BadInput(Subject::PollingRate).error(format!(
                     "{hz} Hz is not a hi-res polling tier (125, 250, 500, 1000, 2000, 4000, 8000)"
-                )
+                ))
             })?;
             self.spec("set_polling2", Some(ledger::POLLING2_SET))?;
             self.spec("polling2", Some(ledger::POLLING2_GET))?;
@@ -313,10 +322,7 @@ impl<'a> WriteGate<'a> {
                 .context("hi-res polling write (0x00/0x40) was not accepted")?;
             let got =
                 read::polling_hz_hires(self.device).context("hi-res polling read-back failed")?;
-            ensure!(
-                got == hz,
-                "VERIFY FAILED on hi-res polling: wrote {hz} Hz but device reports {got} Hz; write NOT trusted"
-            );
+            ensure!(got == hz, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on hi-res polling: wrote {hz} Hz but device reports {got} Hz; write NOT trusted")));
         }
         Ok(hz)
     }
@@ -385,16 +391,8 @@ impl<'a> WriteGate<'a> {
             .device
             .run_args("brightness", &prefix)
             .context("brightness read-back failed")?;
-        ensure!(
-            got[..3] == [prefix[0], prefix[1], level],
-            "VERIFY FAILED on brightness: wrote varstore {:#04x}, region {:#04x}, level {level} but device reports \
-             varstore {:#04x}, region {:#04x}, level {:#04x}; write NOT trusted",
-            prefix[0],
-            prefix[1],
-            got[0],
-            got[1],
-            got[2]
-        );
+        ensure!(got[..3] == [prefix[0], prefix[1], level], ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on brightness: wrote varstore {:#04x}, region {:#04x}, level {level} but device reports \
+             varstore {:#04x}, region {:#04x}, level {:#04x}; write NOT trusted", prefix[0], prefix[1], got[0], got[1], got[2])));
         Ok(())
     }
 
@@ -414,8 +412,10 @@ impl<'a> WriteGate<'a> {
         self.spec("button_function", Some(ledger::BUTTON_FUNCTION_GET))?;
         ensure!(
             def.button(button).is_some(),
-            "'{}' lists no firmware-assignable button {button:#04x}",
-            def.name
+            ErrorKind::BadInput(Subject::Button).error(format!(
+                "'{}' lists no firmware-assignable button {button:#04x}",
+                def.name
+            ))
         );
         ensure!(
             record.0[1] <= 5,
@@ -430,12 +430,7 @@ impl<'a> WriteGate<'a> {
             .with_context(|| format!("button {button:#04x} write (0x02/0x0C) was not accepted"))?;
         let got = read::button_function(self.device, DIRECT_PROFILE, button, false)
             .context("button read-back (0x02/0x8C) failed")?;
-        ensure!(
-            got == record,
-            "VERIFY FAILED on button {button:#04x}: wrote {:02x?} but device reports {:02x?}; write NOT trusted",
-            record.0,
-            got.0
-        );
+        ensure!(got == record, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on button {button:#04x}: wrote {:02x?} but device reports {:02x?}; write NOT trusted", record.0, got.0)));
         Ok(())
     }
 
@@ -452,15 +447,13 @@ impl<'a> WriteGate<'a> {
             .lighting
             .as_ref()
             .context("device has no lighting block")?;
-        ensure!(
-            store == Store::Volatile || l.protocol == LightingProtocol::Matrix,
-            "'{}' has no onboard lighting storage; static colour is volatile-only on this device",
-            self.device.def.name
-        );
-        let id = *l
-            .effects
-            .get("static")
-            .with_context(|| format!("'{}' has no native static effect", self.device.def.name))?;
+        ensure!(store == Store::Volatile || l.protocol == LightingProtocol::Matrix, ErrorKind::Unsupported.error(format!("'{}' has no onboard lighting storage; static colour is volatile-only on this device", self.device.def.name)));
+        let id = *l.effects.get("static").with_context(|| {
+            ErrorKind::Unsupported.error(format!(
+                "'{}' has no native static effect",
+                self.device.def.name
+            ))
+        })?;
         self.require_lighting_state()?;
         self.begin()?;
         for &plane in planes(store) {
@@ -486,8 +479,10 @@ impl<'a> WriteGate<'a> {
             .context("device has no lighting block")?;
         ensure!(
             l.custom_frame.is_some(),
-            "'{}' has no custom-frame command",
-            self.device.def.name
+            ErrorKind::Unsupported.error(format!(
+                "'{}' has no custom-frame command",
+                self.device.def.name
+            ))
         );
         ensure!(
             frame.len() == l.led_count(),
@@ -552,10 +547,7 @@ impl<'a> WriteGate<'a> {
                 .iter()
                 .any(|&b| b != 0),
         };
-        ensure!(
-            landed,
-            "VERIFY FAILED on lighting: the device does not report effect {expected_effect:#04x}; write NOT trusted"
-        );
+        ensure!(landed, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on lighting: the device does not report effect {expected_effect:#04x}; write NOT trusted")));
         Ok(())
     }
 
@@ -563,9 +555,11 @@ impl<'a> WriteGate<'a> {
         let def = &self.device.def;
         ensure!(
             def.supports(cap),
-            "device '{}' does not support {}",
-            def.name,
-            cap.label()
+            ErrorKind::Unsupported.error(format!(
+                "device '{}' does not support {}",
+                def.name,
+                cap.label()
+            ))
         );
         Ok(())
     }

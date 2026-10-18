@@ -2,6 +2,7 @@
 
 use crate::Look;
 use anyhow::{Context, Result, bail, ensure};
+use n2_data::{ErrorKind, Subject};
 use std::path::{Path, PathBuf};
 
 /// Longest accepted look name.
@@ -24,10 +25,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 fn check_name(name: &str) -> Result<()> {
-    ensure!(
-        valid_name(name),
-        "'{name}' is not a valid look name (1-{MAX_NAME_LEN} of letters, digits, '-' and '_'; not a reserved device name)"
-    );
+    ensure!(valid_name(name), ErrorKind::BadInput(Subject::Look).error(format!("'{name}' is not a valid look name (1-{MAX_NAME_LEN} of letters, digits, '-' and '_'; not a reserved device name)")));
     Ok(())
 }
 
@@ -69,7 +67,9 @@ fn load_file(path: &Path, name: &str) -> Result<Look> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("no saved look called '{name}'")
+            bail!(
+                ErrorKind::NotFound(Subject::Look).error(format!("no saved look called '{name}'"))
+            )
         }
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
@@ -114,6 +114,7 @@ pub fn delete(name: &str) -> Result<bool> {
 mod tests {
     use super::*;
     use n2_data::Rgb;
+    use n2_data::kind_of;
     use n2_fs::RunDirPin;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -176,11 +177,9 @@ mod tests {
         let _l = n2_testkit::lock();
         let root = scratch("errs");
         let _pin = RunDirPin::to(&root);
-        assert!(
-            load("ghost")
-                .unwrap_err()
-                .to_string()
-                .contains("no saved look")
+        assert_eq!(
+            kind_of(&load("ghost").unwrap_err()),
+            Some(ErrorKind::NotFound(Subject::Look))
         );
         assert!(
             save(&Look::named("empty"))
@@ -188,7 +187,10 @@ mod tests {
                 .to_string()
                 .contains("nothing to save")
         );
-        assert!(save(&Look::solid("bad name", Rgb::WHITE)).is_err());
+        assert_eq!(
+            kind_of(&save(&Look::solid("bad name", Rgb::WHITE)).unwrap_err()),
+            Some(ErrorKind::BadInput(Subject::Look))
+        );
         std::fs::create_dir_all(root.join("looks")).unwrap();
         std::fs::write(root.join("looks").join("broken.toml"), "colour = [").unwrap();
         std::fs::write(root.join("looks").join("notes.txt"), "x").unwrap();

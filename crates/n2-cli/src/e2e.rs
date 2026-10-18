@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use crate::testing::{BUTTON, TempDir, naga_def, naga_phantom, run_cmd};
+use n2_data::{ErrorKind, Subject, kind_of};
 use n2_device::Registry;
 use n2_testkit::MockDevice;
 use serde_json::json;
@@ -53,11 +54,20 @@ impl Rig {
         self.run(args).unwrap_or_else(|e| panic!("{args:?}: {e:#}"))
     }
 
-    fn err(&self, args: &[&str]) -> String {
+    fn fail(&self, args: &[&str]) -> anyhow::Error {
         match self.run(args) {
             Ok(o) => panic!("{args:?} should fail, printed: {}", o.text),
-            Err(e) => format!("{e:#}"),
+            Err(e) => e,
         }
+    }
+
+    fn err(&self, args: &[&str]) -> String {
+        format!("{:#}", self.fail(args))
+    }
+
+    /// The kind of the error `args` fails with.
+    fn kind(&self, args: &[&str]) -> Option<ErrorKind> {
+        kind_of(&self.fail(args))
     }
 
     /// Every setter `(class, id)` the phantom has received.
@@ -170,8 +180,10 @@ fn polling_set_rejects_untaken_rates_before_the_wire() {
     );
     assert_eq!(o.text, "polling -> 500 Hz  [verified]");
     let before = r.setters().len();
-    let e = r.err(&["polling", "750"]);
-    assert!(e.contains("not a polling rate"), "{e}");
+    assert_eq!(
+        r.kind(&["polling", "750"]),
+        Some(ErrorKind::BadInput(Subject::PollingRate))
+    );
     assert_eq!(r.setters().len(), before);
 }
 
@@ -203,8 +215,8 @@ fn safe_mode_refuses_every_write_and_touches_nothing() {
         &["bind", "set", "0x40", "key:a"],
         &["bind", "clear", "0x40"],
     ] {
-        let e = r.err(args);
-        assert!(e.contains("paused"), "{args:?}: {e}");
+        let e = r.fail(args);
+        assert_eq!(kind_of(&e), Some(ErrorKind::Paused), "{args:?}: {e:#}");
         assert_eq!(
             crate::tips::tip_for(&e),
             Some("drop --safe to let this command write to the device"),
@@ -239,9 +251,9 @@ fn light_static_and_looks() {
     );
     assert!(v.text.contains("session only"), "{}", v.text);
 
-    assert!(
-        r.err(&["light", "static", "bluish"])
-            .contains("not a colour")
+    assert_eq!(
+        r.kind(&["light", "static", "bluish"]),
+        Some(ErrorKind::BadInput(Subject::Colour))
     );
 
     let s = r.ok(&["light", "look", "save", "warm", "--colour", "ff8000"]);
@@ -256,13 +268,14 @@ fn light_static_and_looks() {
     );
     let a = r.ok(&["light", "look", "apply", "warm"]);
     assert_eq!(a.json["applied"]["name"], "warm");
-    let e = r.err(&["light", "look", "apply", "warn"]);
-    assert!(e.contains("did you mean 'warm'"), "{e}");
+    let e = r.fail(&["light", "look", "apply", "warn"]);
+    assert_eq!(kind_of(&e), Some(ErrorKind::NotFound(Subject::Look)));
+    assert!(format!("{e}").contains("did you mean 'warm'"), "{e}");
     r.ok(&["light", "look", "delete", "warm"]);
     assert_eq!(r.ok(&["light", "look", "list"]).text, "no saved looks");
-    assert!(
-        r.err(&["light", "look", "save", "bad name", "--colour", "red"])
-            .contains("not a valid look name")
+    assert_eq!(
+        r.kind(&["light", "look", "save", "bad name", "--colour", "red"]),
+        Some(ErrorKind::BadInput(Subject::Look))
     );
 }
 
@@ -314,16 +327,21 @@ fn bind_set_clear_and_list_round_trip() {
 fn bind_refusals() {
     let r = Rig::new();
     let before = r.setters().len();
-    let e = r.err(&["bind", "set", "9", "key:a"]);
-    assert!(e.contains("is not on") || e.contains("no button"), "{e}");
-    let e = r.err(&["bind", "set", "0x40", "mouse:back"]);
-    assert!(e.contains("not hardware-verified"), "{e}");
+    assert_eq!(
+        r.kind(&["bind", "set", "9", "key:a"]),
+        Some(ErrorKind::BadInput(Subject::Button))
+    );
+    let e = r.fail(&["bind", "set", "0x40", "mouse:back"]);
+    assert_eq!(kind_of(&e), Some(ErrorKind::Unverified));
     assert_eq!(
         crate::tips::tip_for(&e),
         Some("pass --allow-unverified to write it anyway")
     );
-    let e = r.err(&["bind", "set", "0x40", "key:nonsense"]);
-    assert!(e.contains("not a bind output"), "{e}");
+    assert_eq!(
+        r.kind(&["bind", "set", "0x40", "key:nonsense"]),
+        Some(ErrorKind::BadInput(Subject::Output)),
+        "the output kind wins over the inner key error"
+    );
     assert_eq!(r.setters().len(), before, "refusals write nothing");
     let p = r.ok(&["bind", "set", "0x40", "key:a", "--persist"]);
     assert_eq!(p.json["persist"], true);
@@ -407,12 +425,13 @@ fn profile_save_apply_diff_backup_and_delete() {
     assert!(std::path::Path::new(row["settings"].as_str().unwrap()).is_file());
     assert!(std::path::Path::new(row["buttons"].as_str().unwrap()).is_file());
 
-    let e = r.err(&["profile", "show", "wrok"]);
-    assert!(e.contains("did you mean 'work'"), "{e}");
+    let e = r.fail(&["profile", "show", "wrok"]);
+    assert_eq!(kind_of(&e), Some(ErrorKind::NotFound(Subject::Profile)));
+    assert!(format!("{e}").contains("did you mean 'work'"), "{e}");
     r.ok(&["profile", "delete", "work"]);
-    assert!(
-        r.err(&["profile", "apply", "work"])
-            .contains("no profile named")
+    assert_eq!(
+        r.kind(&["profile", "apply", "work"]),
+        Some(ErrorKind::NotFound(Subject::Profile))
     );
 }
 
@@ -432,7 +451,10 @@ fn profile_apply_from_a_saved_file_and_range_errors_write_nothing() {
     q.dpi = Some(50);
     q.save().unwrap();
     let before = r.setters().len();
-    assert!(r.err(&["profile", "apply", "toobig"]).contains("invalid"));
+    assert_eq!(
+        r.kind(&["profile", "apply", "toobig"]),
+        Some(ErrorKind::BadInput(Subject::Profile))
+    );
     assert_eq!(
         r.setters().len(),
         before,
@@ -442,7 +464,12 @@ fn profile_apply_from_a_saved_file_and_range_errors_write_nothing() {
 
 #[test]
 fn json_errors_are_one_object() {
-    let e = crate::tips::render_error("no profile named 'x'", true);
+    let e = crate::tips::render_error(
+        &ErrorKind::NotFound(Subject::Profile)
+            .error("no profile named 'x'")
+            .into(),
+        true,
+    );
     let v: serde_json::Value = serde_json::from_str(&e).unwrap();
     assert_eq!(v["error"], "no profile named 'x'");
     assert!(v["tip"].is_string());

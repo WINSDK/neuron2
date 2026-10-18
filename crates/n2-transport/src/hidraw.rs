@@ -16,7 +16,7 @@
 
 use crate::hid_descriptor;
 use crate::{DevicePath, HidDeviceInfo, Transport, WireLock, wire_lock_for};
-use anyhow::{Error, Result, anyhow, bail};
+use anyhow::{Error, Result, anyhow};
 use std::ffi::CString;
 use std::os::unix::io::RawFd;
 use std::path::{Path, PathBuf};
@@ -219,10 +219,10 @@ fn open_rdwr(dev_node: &str) -> Result<RawFd> {
     // SAFETY: `cpath` is a valid NUL-terminated string for the duration of the call.
     let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
     if fd < 0 {
-        bail!(
-            "open {dev_node} failed: {}",
-            std::io::Error::last_os_error()
-        );
+        // The io::Error stays in the chain (same text as before), so callers can tell a
+        // permission problem by its `ErrorKind` instead of by its wording.
+        let err = std::io::Error::last_os_error();
+        return Err(Error::new(err).context(format!("open {dev_node} failed")));
     }
     Ok(fd)
 }

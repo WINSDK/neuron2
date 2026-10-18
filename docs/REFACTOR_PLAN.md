@@ -129,3 +129,22 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   now carries the "enumerating HID devices" context the CLI used to add. Deleted:
   `Registry::{open_with_command, open_with_capability, open_unit}`, `synth::unknown_present`
   (a sorted duplicate of `unknown`) and the CLI `session` module (its tests moved to the registry).
+- D1: done. `n2_data::error` (n2-data gained the `anyhow` dependency, nothing else): `ErrorKind`
+  (`Paused, VerifyFailed, Unsupported, NotConnected, NoMatch, UnknownDevice, Ambiguous, Unverified,
+  NotFound(Subject), BadInput(Subject)`), `KindError` (displays as its message only, so every
+  message is byte-identical) and `kind_of` (downcast; the outermost kinded layer wins). The plan's
+  `NotConnected` was split into `NotConnected` / `NoMatch` / `UnknownDevice` and `NotFound` was
+  added so every old tip keeps its own kind. Producers tagged in n2-device (gate, payload, read,
+  registry), n2-bindings, n2-lighting, n2-profile and the CLI. `ApplyOutcome::failed` holds
+  `anyhow::Error` (rendered `{:#}` where it was a string before, same text) so `bind set` keeps
+  the VerifyFailed kind; `spec::parse_output` adds a kinded context instead of re-formatting.
+  `tips.rs` maps kind -> tip; `render_error` takes the error. The hidraw open error now keeps its
+  `io::Error` in the chain (same text) and the CLI gives the access tip on `PermissionDenied`.
+  Tests: gate/registry/bindings/lighting/profile/CLI tests assert kinds; assertions on text that
+  is not a kind (e.g. "did you mean", "out of range") remain.
+  Tip differences (all on paths the CLI's own checks make unreachable or rare): gate
+  `"cannot set its polling rate"` and `reading::polling`'s `"cannot report its polling rate"` are
+  `Unsupported` (no tip; the old `"polling rate"` needle gave them the polling tip); gate
+  `"is not a polling tier"` and look-store `"no saved look called"` now get the polling / look-list
+  tip; the dead `"not implemented yet"` needle is gone. On Windows the transport's CreateFile
+  failure never carried OS text, so the old `"access is denied"` needle never fired; still true.

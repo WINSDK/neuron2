@@ -5,9 +5,9 @@
 //! optional `key:` prefix and the colour names.
 
 use crate::out::Out;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use n2_bindings::{Button, DpiStep, MouseButton, Output, key};
-use n2_data::Rgb;
+use n2_data::{ErrorKind, Rgb, Subject};
 use serde_json::json;
 
 /// A device pid typed as hex, with or without `0x`.
@@ -51,9 +51,7 @@ pub fn parse_colour(s: &str) -> Result<Rgb> {
     }
     match Rgb::from_hex(t) {
         Some(c) => Ok(c),
-        None => bail!(
-            "'{s}' is not a colour; use hex like ff8000 or #f80, or a name (see `neuron2 catalogue colours`)"
-        ),
+        None => bail!(ErrorKind::BadInput(Subject::Colour).error(format!("'{s}' is not a colour; use hex like ff8000 or #f80, or a name (see `neuron2 catalogue colours`)"))),
     }
 }
 
@@ -64,10 +62,11 @@ pub fn parse_output(s: &str) -> Result<Output> {
         Some(p) if p.eq_ignore_ascii_case("key:") => &t[4..],
         _ => t,
     };
-    match body.parse::<Output>() {
-        Ok(o) => Ok(o),
-        Err(e) => bail!("'{s}' is not a bind output: {e}"),
-    }
+    // A kinded context: the output kind wins over the inner key/mouse/dpi parse error's kind,
+    // and `{:#}` reads "'s' is not a bind output: <why>" as before.
+    body.parse::<Output>().with_context(|| {
+        ErrorKind::BadInput(Subject::Output).error(format!("'{s}' is not a bind output"))
+    })
 }
 
 /// The spec string that parses back to `o`, always with its kind: `key:ctrl+s`.

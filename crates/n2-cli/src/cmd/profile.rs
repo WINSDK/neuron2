@@ -6,7 +6,7 @@ use crate::cli::ProfileCmd;
 use crate::out::{Out, add_line, pid_hex};
 use crate::tips::nearest;
 use anyhow::{Context, Result, bail};
-use n2_data::{Capability, Store};
+use n2_data::{Capability, ErrorKind, Store, Subject};
 use n2_device::Device;
 use n2_device::{Intent, Need};
 use n2_profile::{
@@ -84,7 +84,9 @@ fn load(name: &str) -> Result<(Profile, Vec<String>)> {
         Err(e) if !store.exists(name) => {
             let names = store.list();
             match nearest(name, names.iter().map(String::as_str)) {
-                Some(near) => bail!("no profile named '{name}' (did you mean '{near}'?)"),
+                Some(near) => bail!(ErrorKind::NotFound(Subject::Profile).error(format!(
+                    "no profile named '{name}' (did you mean '{near}'?)"
+                ))),
                 None => Err(e),
             }
         }
@@ -263,7 +265,10 @@ fn backup(ctx: &Ctx<'_>) -> Result<Out> {
     let dir = n2_fs::paths::backups_dir();
     let all = ctx.reg.candidates(ctx.pid, Need::AnyOf(ANY))?;
     if all.is_empty() {
-        bail!("no recognized Razer device connected that supports anything to back up");
+        bail!(
+            ErrorKind::NotConnected
+                .error("no recognized Razer device connected that supports anything to back up")
+        );
     }
     let now = now_unix();
     let mut rows = Vec::new();
@@ -380,8 +385,11 @@ mod tests {
         assert_eq!(same.json["identical"], true);
 
         assert!(delete("alpha").is_ok());
-        let e = show("alpha").unwrap_err().to_string();
-        assert!(e.contains("no profile named"), "{e}");
+        let e = show("alpha").unwrap_err();
+        assert_eq!(
+            n2_data::kind_of(&e),
+            Some(ErrorKind::NotFound(Subject::Profile))
+        );
         assert!(delete("alpha").is_err());
     }
 }

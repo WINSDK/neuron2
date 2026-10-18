@@ -6,8 +6,8 @@
 
 use crate::device::{Device, matches_control};
 use crate::{RAZER_FEATURE_LEN, RAZER_VID, is_razer_control_pipe};
-use anyhow::{Context, Result, anyhow, bail};
-use n2_data::{Capability, DefOrigin, DeviceDef};
+use anyhow::{Context, Result, bail};
+use n2_data::{Capability, DefOrigin, DeviceDef, ErrorKind};
 use n2_transport::HidDeviceInfo;
 use n2_wire::ARGS_LEN;
 use std::borrow::Cow;
@@ -342,10 +342,10 @@ impl Registry {
                     .iter()
                     .map(|c| format!("{} {:04x}", c.def.name, c.info.pid))
                     .collect();
-                bail!(
+                bail!(ErrorKind::Ambiguous.error(format!(
                     "several devices match ({}); pass --pid to choose",
                     list.join(", ")
-                )
+                )))
             }
             [first, ..] => first.open(),
         }
@@ -362,7 +362,9 @@ impl Registry {
         let idx = match pid {
             Some(p) => match all.iter().position(|c| c.info.pid == p) {
                 Some(i) => i,
-                None => bail!("no connected device has pid {p:04x} (see `neuron2 list`)"),
+                None => bail!(ErrorKind::NoMatch.error(format!(
+                    "no connected device has pid {p:04x} (see `neuron2 list`)"
+                ))),
             },
             None => 0,
         };
@@ -373,11 +375,21 @@ impl Registry {
         if let Ok(u) = self.unknown()
             && let Some((i, name)) = u.iter().find(|(i, _)| pid.is_none_or(|p| i.pid == p))
         {
-            return anyhow!("{name} (pid {:04x}) is not known yet", i.pid);
+            return ErrorKind::UnknownDevice
+                .error(format!("{name} (pid {:04x}) is not known yet", i.pid))
+                .into();
         }
         match pid {
-            Some(p) => anyhow!("no connected device with pid {p:04x} supports {what}"),
-            None => anyhow!("no recognized Razer device connected that supports {what}"),
+            Some(p) => ErrorKind::NoMatch
+                .error(format!(
+                    "no connected device with pid {p:04x} supports {what}"
+                ))
+                .into(),
+            None => ErrorKind::NotConnected
+                .error(format!(
+                    "no recognized Razer device connected that supports {what}"
+                ))
+                .into(),
         }
     }
 }
@@ -720,6 +732,7 @@ mod tests {
                 .contains("Mystery Mouse (pid 1234) is not known yet"),
             "{e}"
         );
+        assert_eq!(n2_data::kind_of(&e), Some(ErrorKind::UnknownDevice));
     }
 
     #[test]
@@ -736,5 +749,6 @@ mod tests {
                 .contains("no recognized Razer device connected that supports DPI (read)"),
             "{e}"
         );
+        assert_eq!(n2_data::kind_of(&e), Some(ErrorKind::NotConnected));
     }
 }

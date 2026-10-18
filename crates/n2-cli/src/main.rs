@@ -67,7 +67,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("{}", tips::render_error(&format!("{e:#}"), json));
+            eprintln!("{}", tips::render_error(&e, json));
             ExitCode::FAILURE
         }
     }

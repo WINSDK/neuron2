@@ -6,7 +6,7 @@ use crate::out::{Out, add_line, pid_hex, table};
 use crate::spec;
 use anyhow::{Result, bail};
 use n2_bindings::{BindingSet, Button, decode, encode, read_record, record};
-use n2_data::{Capability, DeviceDef, Store};
+use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_device::{Intent, Need};
 use serde_json::json;
@@ -53,19 +53,19 @@ fn stock_usage(def: &DeviceDef, button: Button) -> Result<u8> {
     match def.button(button.0) {
         Some(b) => Ok(b.stock_usage),
         None if def.buttons.is_empty() => {
-            bail!(
+            bail!(ErrorKind::BadInput(Subject::Button).error(format!(
                 "{} has no button table in its definition, so its buttons cannot be bound",
                 def.name
-            )
+            )))
         }
         None => {
             let known: Vec<String> = def.buttons.iter().map(|b| b.id.to_string()).collect();
-            bail!(
+            bail!(ErrorKind::BadInput(Subject::Button).error(format!(
                 "{} has no button {button} (0x{:02x}); its buttons are {}",
                 def.name,
                 button.0,
                 known.join(", ")
-            )
+            )))
         }
     }
 }
@@ -134,8 +134,8 @@ fn set(
     set.bind(button, out);
     let gate = WriteGate::new(&d)?;
     let outcome = set.apply(&gate, Store::from_persist(persist), allow_unverified)?;
-    if let Some((b, why)) = outcome.failed.first() {
-        bail!("button {b} was not written: {why}");
+    if let Some((b, why)) = outcome.failed.into_iter().next() {
+        return Err(why.context(format!("button {b} was not written")));
     }
     let want = encode(out);
     let ok = read_record(&d, 0, button)? == want;
@@ -177,11 +177,11 @@ fn clear_all(ctx: &Ctx<'_>, persist: bool) -> Result<Out> {
     let failed: Vec<serde_json::Value> = outcome
         .failed
         .iter()
-        .map(|(b, why)| json!({ "button": b.0, "error": why }))
+        .map(|(b, why)| json!({ "button": b.0, "error": format!("{why:#}") }))
         .collect();
     let mut text = format!("{} button(s) -> factory  [{}]", written.len(), verdict(ok));
     for (b, why) in &outcome.failed {
-        add_line(&mut text, &format!("  button {b}: {why}"));
+        add_line(&mut text, &format!("  button {b}: {why:#}"));
     }
     Ok(Out::new(
         json!({ "restored": written, "failed": failed, "persist": persist, "verified": ok }),

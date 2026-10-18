@@ -151,14 +151,15 @@ impl Backup {
         let mut outcome = ApplyOutcome::default();
         for b in &self.buttons {
             let Some(rec) = from_hex(&b.record) else {
-                outcome
-                    .failed
-                    .push((Button(b.id), format!("malformed record '{}'", b.record)));
+                outcome.failed.push((
+                    Button(b.id),
+                    anyhow::anyhow!("malformed record '{}'", b.record),
+                ));
                 continue;
             };
             match gate.write_button(b.id, ButtonRecord(rec), store) {
                 Ok(()) => outcome.written.push(Button(b.id)),
-                Err(e) => outcome.failed.push((Button(b.id), format!("{e:#}"))),
+                Err(e) => outcome.failed.push((Button(b.id), e)),
             }
         }
         Ok(outcome)

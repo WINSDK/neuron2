@@ -2,6 +2,7 @@
 //! policy on top (which polling getter to trust, which stage plane to show).
 
 use anyhow::{Result, bail};
+use n2_data::ErrorKind;
 use n2_data::Store;
 use n2_device::Device;
 use n2_device::read::{self, DpiTable};
@@ -31,7 +32,10 @@ pub fn polling(d: &Device) -> Result<u32> {
         return Ok(hz);
     }
     if !d.def.has_command("polling_rate") {
-        bail!("device '{}' cannot report its polling rate", d.def.name);
+        bail!(ErrorKind::Unsupported.error(format!(
+            "device '{}' cannot report its polling rate",
+            d.def.name
+        )));
     }
     read::polling_hz(d)
 }

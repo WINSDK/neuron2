@@ -4,7 +4,7 @@
 
 use crate::record::{encode, read_record, stock};
 use crate::{BindingSet, Button, DpiStep, MouseButton, Output};
-use n2_data::Store;
+use n2_data::{ErrorKind, Store, kind_of};
 use n2_device::{Device, PollPolicy, builtin_def};
 use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
@@ -111,7 +111,7 @@ fn unverified_outputs_are_refused_unless_allowed() {
     );
     let gate = WriteGate::new(&d).unwrap();
     let e = set.apply(&gate, Store::Volatile, false).unwrap_err();
-    assert!(e.to_string().contains("not hardware-verified"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::Unverified), "{e:#}");
     assert!(m.args_sent(2, 0x0C).is_empty());
     assert!(set.apply(&gate, Store::Volatile, true).unwrap().is_clean());
     assert_eq!(m.args_sent(2, 0x0C).len(), 2);
@@ -134,7 +134,7 @@ fn a_verify_failure_is_a_failed_entry_and_the_rest_continue() {
     assert!(out.written.is_empty());
     assert_eq!(out.failed.len(), 2, "{out:?}");
     assert!(
-        out.failed[0].1.contains("VERIFY FAILED"),
+        n2_data::kind_of(&out.failed[0].1) == Some(n2_data::ErrorKind::VerifyFailed),
         "{:?}",
         out.failed
     );

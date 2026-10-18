@@ -1,6 +1,7 @@
 //! Key names and HID keyboard usages (usage page 0x07) for onboard key bindings.
 
 use anyhow::{Result, bail};
+use n2_data::{ErrorKind, Subject};
 
 /// Non-letter, non-digit, non-function keys: `(name, usage)`.
 const NAMED: &[(&str, u8)] = &[
@@ -119,17 +120,19 @@ pub fn name_for(usage: u8) -> Option<String> {
 pub fn parse_key(text: &str) -> Result<(u8, u8)> {
     let mut parts: Vec<&str> = text.split('+').map(str::trim).collect();
     let Some(main) = parts.pop().filter(|p| !p.is_empty()) else {
-        bail!("empty key");
+        bail!(ErrorKind::BadInput(Subject::Key).error("empty key"));
     };
     let Some(usage) = usage_for(main) else {
-        bail!("unknown key '{main}'");
+        bail!(ErrorKind::BadInput(Subject::Key).error(format!("unknown key '{main}'")));
     };
     let mut mods = 0u8;
     for p in parts {
         match modifier_bit(&canonical(p)) {
             Some(bit) => mods |= bit,
             None => {
-                bail!("'{p}' is not a modifier (ctrl, shift, alt, win, rctrl, rshift, ralt, rwin)")
+                bail!(ErrorKind::BadInput(Subject::Key).error(format!(
+                    "'{p}' is not a modifier (ctrl, shift, alt, win, rctrl, rshift, ralt, rwin)"
+                )))
             }
         }
     }

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{PollPolicy, builtin_def};
+use n2_data::kind_of;
 use n2_testkit::MockDevice;
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,15 +72,12 @@ fn pause_blocks_construction_and_every_later_write() {
     let gate = WriteGate::new(&d).unwrap();
     set_writes_paused(true);
     assert!(writes_paused());
-    assert!(
-        WriteGate::new(&d)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("paused")
+    assert_eq!(
+        kind_of(&WriteGate::new(&d).err().unwrap()),
+        Some(ErrorKind::Paused)
     );
     let e = gate.set_dpi(800, 800, Store::Volatile).unwrap_err();
-    assert!(e.to_string().contains("paused"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::Paused), "{e:#}");
     assert!(
         gate.set_polling_hz(1000).is_err() && gate.set_brightness(50, Store::Volatile).is_err()
     );
@@ -162,7 +160,7 @@ fn a_write_the_device_does_not_hold_is_a_verify_failure() {
         .unwrap()
         .set_dpi(800, 800, Store::Volatile)
         .unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
     assert!(e.to_string().contains("400 x 400"), "{e}");
 }
 
@@ -204,11 +202,9 @@ fn a_device_without_the_capability_is_refused_before_the_wire() {
     let m = widow_mock();
     let d = over(builtin_def("blackwidow").unwrap(), 0x221, &m);
     let g = WriteGate::new(&d).unwrap();
-    assert!(
-        g.set_dpi(800, 800, Store::Volatile)
-            .unwrap_err()
-            .to_string()
-            .contains("does not support")
+    assert_eq!(
+        kind_of(&g.set_dpi(800, 800, Store::Volatile).unwrap_err()),
+        Some(ErrorKind::Unsupported)
     );
     assert!(
         g.set_dpi_stages(&[DpiStage::symmetric(800)], 0, Store::Volatile)
@@ -302,7 +298,7 @@ fn a_stage_table_the_device_mangles_is_not_trusted() {
             Store::Volatile,
         )
         .unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED on DPI stages"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
 }
 
 #[test]
@@ -336,15 +332,13 @@ fn polling_uses_the_legacy_divisor_up_to_1000_and_hires_above() {
     assert_eq!(read::polling_hz(&d).unwrap(), 500);
     assert_eq!(g.set_polling_hz(2000).unwrap(), 2000);
     assert_eq!(&m.args_sent(0, 0x40)[0][..2], &[0x00, 0x04]);
-    assert!(
-        g.set_polling_hz(3000)
-            .unwrap_err()
-            .to_string()
-            .contains("not a hi-res polling tier")
+    assert_eq!(
+        kind_of(&g.set_polling_hz(3000).unwrap_err()),
+        Some(ErrorKind::BadInput(Subject::PollingRate))
     );
     // the device reports another rate than written
     let e = g.set_polling_hz(8000).unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
 }
 
 #[test]
@@ -355,11 +349,9 @@ fn hires_polling_requires_hires_hardware() {
     def.commands.remove("set_polling2");
     let d = over(def, 0xA7, &m);
     let g = WriteGate::new(&d).unwrap();
-    assert!(
-        g.set_polling_hz(4000)
-            .unwrap_err()
-            .to_string()
-            .contains("at most 1000")
+    assert_eq!(
+        kind_of(&g.set_polling_hz(4000).unwrap_err()),
+        Some(ErrorKind::Unsupported)
     );
     assert!(g.set_polling_hz(1000).is_ok());
     let w = widow_mock();
@@ -391,7 +383,7 @@ fn matrix_brightness_verifies_the_exact_region_and_level() {
         .unwrap()
         .set_brightness(100, Store::Volatile)
         .unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED on brightness"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
 }
 
 #[test]
@@ -466,7 +458,7 @@ fn a_button_the_device_does_not_hold_fails_verification() {
             Store::Volatile,
         )
         .unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED on button"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
 }
 
 #[test]
@@ -493,7 +485,7 @@ fn static_colour_legacy_takes_driver_custody_and_refuses_persist() {
     let d = over(builtin_def("blackwidow").unwrap(), 0x221, &m);
     let g = WriteGate::new(&d).unwrap();
     let e = g.set_static_colour(Rgb::WHITE, Store::Persist).unwrap_err();
-    assert!(e.to_string().contains("volatile-only"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::Unsupported), "{e:#}");
     assert!(m.asked().is_empty());
     g.set_static_colour(Rgb::new(1, 2, 3), Store::Volatile)
         .unwrap();
@@ -527,7 +519,7 @@ fn a_lighting_write_that_does_not_land_is_not_trusted() {
         .unwrap()
         .set_static_colour(Rgb::WHITE, Store::Volatile)
         .unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED on lighting"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
     // legacy coarse check: an all-zero state means nothing lit
     let w = Arc::new(
         MockDevice::razer(0x221, "w")
@@ -562,7 +554,7 @@ fn lighting_verification_follows_the_declared_protocol_not_the_getter_class() {
         .unwrap()
         .set_static_colour(Rgb::WHITE, Store::Volatile)
         .unwrap_err();
-    assert!(e.to_string().contains("VERIFY FAILED on lighting"), "{e}");
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
 }
 
 #[test]
@@ -584,13 +576,14 @@ fn lighting_writes_need_a_verifier_before_they_are_made() {
         .effects
         .remove("static");
     let d = over(no_static, 0xA7, &m);
-    assert!(
-        WriteGate::new(&d)
-            .unwrap()
-            .set_static_colour(Rgb::WHITE, Store::Volatile)
-            .unwrap_err()
-            .to_string()
-            .contains("no native static")
+    assert_eq!(
+        kind_of(
+            &WriteGate::new(&d)
+                .unwrap()
+                .set_static_colour(Rgb::WHITE, Store::Volatile)
+                .unwrap_err()
+        ),
+        Some(ErrorKind::Unsupported)
     );
 }
 
@@ -702,9 +695,6 @@ fn a_mode_switch_the_device_does_not_hold_aborts_the_write() {
         .unwrap()
         .set_dpi(800, 800, Store::Volatile)
         .unwrap_err();
-    assert!(
-        e.to_string().contains("VERIFY FAILED on device mode"),
-        "{e}"
-    );
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
     assert!(m.args_sent(4, 5).is_empty(), "no write without custody");
 }

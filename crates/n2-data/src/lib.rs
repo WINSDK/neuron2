@@ -9,10 +9,12 @@
 //! * [`capability`] - the semantic [`Capability`] enum and its command mapping.
 //! * [`colour`] - [`Rgb`].
 //! * [`store`] - [`Store`] (volatile vs persisted), [`DpiStage`].
+//! * [`error`] - [`ErrorKind`]: what went wrong, carried inside `anyhow` and found by downcast.
 
 pub mod capability;
 pub mod colour;
 pub mod def;
+pub mod error;
 pub mod store;
 
 pub use capability::Capability;
@@ -21,4 +23,5 @@ pub use def::{
     ButtonSpec, CommandSpec, ControlInterface, Custody, DefOrigin, DeviceDef, LightingDef,
     LightingProtocol, Mode,
 };
+pub use error::{ErrorKind, KindError, Subject, kind_of};
 pub use store::{DpiStage, Store};

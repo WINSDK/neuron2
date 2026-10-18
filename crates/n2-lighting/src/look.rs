@@ -2,7 +2,7 @@
 
 use crate::layout::KeyLayout;
 use anyhow::{Context, Result, bail, ensure};
-use n2_data::{LightingDef, LightingProtocol, Rgb, Store};
+use n2_data::{ErrorKind, LightingDef, LightingProtocol, Rgb, Store, Subject};
 use n2_device::{Device, WriteGate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -66,9 +66,10 @@ impl Look {
 
     /// Light a key by its layout name (`"W"`, `"esc"`, `"grave"`).
     pub fn set_named(&mut self, layout: &KeyLayout, key: &str, colour: Rgb) -> Result<()> {
-        let index = layout
-            .led_index(key)
-            .with_context(|| format!("'{key}' is not a key of layout '{}'", layout.name))?;
+        let index = layout.led_index(key).with_context(|| {
+            ErrorKind::BadInput(Subject::Key)
+                .error(format!("'{key}' is not a key of layout '{}'", layout.name))
+        })?;
         self.set_key(index, colour);
         Ok(())
     }

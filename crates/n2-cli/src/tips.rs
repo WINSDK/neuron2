@@ -1,91 +1,71 @@
-//! The error "tip:" handler: maps a failure to a one-line next step, and rewrites clap's usage
-//! errors into plain words. Pure data in, text out.
+//! The error "tip:" handler: maps a failure to a one-line next step by its [`ErrorKind`] (never by
+//! the wording of the message), and rewrites clap's usage errors into plain words.
 
 use crate::out::error_text;
+use n2_data::{ErrorKind, Subject, kind_of};
 use std::borrow::Cow;
 
-/// `(needle, tip)`, matched case-insensitively against the full error chain; first hit wins.
-const TIPS: &[(&str, &str)] = &[
-    (
-        "writes paused",
-        "drop --safe to let this command write to the device",
-    ),
-    (
-        "writes are paused",
-        "drop --safe to let this command write to the device",
-    ),
-    (
-        "not hardware-verified",
-        "pass --allow-unverified to write it anyway",
-    ),
-    (
-        "several devices match",
-        "pick one with --pid <hex> (see `neuron2 list`)",
-    ),
-    ("is not known yet", "run `neuron2 adopt` to learn it"),
-    (
-        "no recognized razer device",
-        "plug the device in and check `neuron2 list`; brand-new hardware is learned with `neuron2 adopt`",
-    ),
-    (
-        "no connected device",
-        "check `neuron2 list`; commands only work on devices whose definition supports them (`neuron2 info`)",
-    ),
-    (
-        "verify failed",
-        "the device acknowledged the write but did not keep it; replug the device and retry",
-    ),
-    (
-        "access is denied",
-        "close other tools holding the device (Synapse, other HID software) and retry",
-    ),
-    (
-        "permission denied",
-        "Linux: grant your user read/write on /dev/hidraw* with a udev rule (see docs/CLI.md, Linux access)",
-    ),
-    (
-        "not implemented yet",
-        "this build's device layer is incomplete; update neuron2",
-    ),
-    ("no profile named", "see `neuron2 profile list`"),
-    ("no look named", "see `neuron2 light look list`"),
-    ("not a key", "see `neuron2 catalogue keys`"),
-    (
-        "not a bind output",
-        "outputs look like key:ctrl+s, mouse:back, dpi:cycle (see `neuron2 catalogue`)",
-    ),
-    (
-        "has no button",
-        "see `neuron2 bind list` for this device's button ids",
-    ),
-    (
-        "is not on",
-        "see `neuron2 bind list` for this device's button ids",
-    ),
-    ("not a colour", "colours are hex, like ff8000 or #f80"),
-    (
-        "dpi stages need",
-        "give 1 to 5 stage values, like `neuron2 dpi stages 400 800 1600`",
-    ),
-    (
-        "polling rate",
-        "see `neuron2 polling --help` for the rates this device accepts",
-    ),
-];
-
-/// The tip for an error whose full chain (`{:#}`) is `chain`.
+/// The next step for an error of `kind`; `None` when there is nothing useful to add.
 #[must_use]
-pub fn tip_for(chain: &str) -> Option<&'static str> {
-    let lower = chain.to_lowercase();
-    TIPS.iter()
-        .find(|(needle, _)| lower.contains(needle))
-        .map(|(_, tip)| *tip)
+pub fn tip_for_kind(kind: ErrorKind) -> Option<&'static str> {
+    Some(match kind {
+        ErrorKind::Paused => "drop --safe to let this command write to the device",
+        ErrorKind::Unverified => "pass --allow-unverified to write it anyway",
+        ErrorKind::Ambiguous => "pick one with --pid <hex> (see `neuron2 list`)",
+        ErrorKind::UnknownDevice => "run `neuron2 adopt` to learn it",
+        ErrorKind::NotConnected => {
+            "plug the device in and check `neuron2 list`; brand-new hardware is learned with `neuron2 adopt`"
+        }
+        ErrorKind::NoMatch => {
+            "check `neuron2 list`; commands only work on devices whose definition supports them (`neuron2 info`)"
+        }
+        ErrorKind::VerifyFailed => {
+            "the device acknowledged the write but did not keep it; replug the device and retry"
+        }
+        ErrorKind::NotFound(Subject::Profile) => "see `neuron2 profile list`",
+        ErrorKind::NotFound(Subject::Look) => "see `neuron2 light look list`",
+        ErrorKind::BadInput(Subject::Key) => "see `neuron2 catalogue keys`",
+        ErrorKind::BadInput(Subject::Output) => {
+            "outputs look like key:ctrl+s, mouse:back, dpi:cycle (see `neuron2 catalogue`)"
+        }
+        ErrorKind::BadInput(Subject::Button) => {
+            "see `neuron2 bind list` for this device's button ids"
+        }
+        ErrorKind::BadInput(Subject::Colour) => "colours are hex, like ff8000 or #f80",
+        ErrorKind::BadInput(Subject::DpiStages) => {
+            "give 1 to 5 stage values, like `neuron2 dpi stages 400 800 1600`"
+        }
+        ErrorKind::BadInput(Subject::PollingRate) => {
+            "see `neuron2 polling --help` for the rates this device accepts"
+        }
+        ErrorKind::Unsupported
+        | ErrorKind::NotFound(_)
+        | ErrorKind::BadInput(Subject::Profile | Subject::Look) => return None,
+    })
 }
 
-/// A runtime error as the text for stderr.
+/// The tip for `e`: from its [`ErrorKind`], or, for an operating-system "permission denied"
+/// (an `io::Error` in the chain, text we do not own), how to get access on this platform.
 #[must_use]
-pub fn render_error(chain: &str, json: bool) -> String {
-    error_text(chain, tip_for(chain), json)
+pub fn tip_for(e: &anyhow::Error) -> Option<&'static str> {
+    if let Some(kind) = kind_of(e) {
+        return tip_for_kind(kind);
+    }
+    let denied = e
+        .chain()
+        .filter_map(|c| c.downcast_ref::<std::io::Error>())
+        .any(|io| io.kind() == std::io::ErrorKind::PermissionDenied);
+    denied.then_some(if cfg!(target_os = "linux") {
+        "Linux: grant your user read/write on /dev/hidraw* with a udev rule (see docs/CLI.md, Linux access)"
+    } else {
+        "close other tools holding the device (Synapse, other HID software) and retry"
+    })
+}
+
+/// A runtime error as the text for stderr: the full chain (`{:#}`) plus its tip.
+#[must_use]
+pub fn render_error(e: &anyhow::Error, json: bool) -> String {
+    error_text(&format!("{e:#}"), tip_for(e), json)
 }
 
 /// The closest candidate to `word` (edit distance at most 2, or a shared prefix of 3+).
@@ -195,35 +175,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tips_match_the_messages_the_commands_emit() {
-        for (msg, expect) in [
-            ("writes paused", "drop --safe"),
-            ("button 9 is not on Naga (buttons: 5, 6)", "bind list"),
-            (
-                "button 5 = mouse:left not hardware-verified",
-                "--allow-unverified",
-            ),
-            ("several devices match; pass --pid", "--pid"),
-            ("no recognized Razer device connected", "adopt"),
-            ("VERIFY FAILED on DPI: wrote 800", "replug"),
-            ("Permission denied (os error 13)", "udev"),
-            ("no profile named 'x'", "profile list"),
-            ("'zz' is not a key", "catalogue keys"),
-            ("device 00a8 has no button 0x99", "bind list"),
+    fn every_kind_the_commands_raise_has_its_tip() {
+        for (kind, expect) in [
+            (ErrorKind::Paused, "drop --safe"),
+            (ErrorKind::BadInput(Subject::Button), "bind list"),
+            (ErrorKind::Unverified, "--allow-unverified"),
+            (ErrorKind::Ambiguous, "--pid"),
+            (ErrorKind::NotConnected, "adopt"),
+            (ErrorKind::UnknownDevice, "adopt"),
+            (ErrorKind::NoMatch, "neuron2 info"),
+            (ErrorKind::VerifyFailed, "replug"),
+            (ErrorKind::NotFound(Subject::Profile), "profile list"),
+            (ErrorKind::NotFound(Subject::Look), "look list"),
+            (ErrorKind::BadInput(Subject::Key), "catalogue keys"),
+            (ErrorKind::BadInput(Subject::Output), "key:ctrl+s"),
+            (ErrorKind::BadInput(Subject::Colour), "hex"),
+            (ErrorKind::BadInput(Subject::DpiStages), "1 to 5"),
+            (ErrorKind::BadInput(Subject::PollingRate), "polling --help"),
         ] {
-            let tip = tip_for(msg).unwrap_or_else(|| panic!("no tip for {msg}"));
-            assert!(tip.contains(expect), "{msg}: {tip}");
+            let e = anyhow::Error::from(kind.error("any wording at all"));
+            let tip = tip_for(&e).unwrap_or_else(|| panic!("no tip for {kind:?}"));
+            assert!(tip.contains(expect), "{kind:?}: {tip}");
         }
-        assert_eq!(tip_for("something unrelated"), None);
+        assert_eq!(tip_for(&anyhow::anyhow!("something unrelated")), None);
+        assert_eq!(tip_for_kind(ErrorKind::Unsupported), None);
+    }
+
+    #[test]
+    fn a_permission_error_from_the_os_gets_the_access_tip() {
+        let io = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let e = anyhow::Error::new(io).context("open /dev/hidraw3 failed");
+        let tip = tip_for(&e).unwrap();
+        assert!(tip.contains("udev") || tip.contains("Synapse"), "{tip}");
     }
 
     #[test]
     fn render_error_adds_the_tip() {
+        let e = anyhow::Error::from(ErrorKind::NotFound(Subject::Look).error("no look named 'x'"));
         assert_eq!(
-            render_error("no look named 'x'", false),
-            "error: no look named 'x'\ntip: see `neuron2 light look list`"
+            render_error(&e, false),
+            "error: no look named 'x'
+tip: see `neuron2 light look list`"
         );
-        assert_eq!(render_error("odd failure", false), "error: odd failure");
+        assert_eq!(
+            render_error(&anyhow::anyhow!("odd failure"), false),
+            "error: odd failure"
+        );
     }
 
     #[test]

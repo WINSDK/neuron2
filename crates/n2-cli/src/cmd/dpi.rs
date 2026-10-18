@@ -5,7 +5,7 @@ use crate::cli::{DpiArgs, DpiCmd};
 use crate::out::Out;
 use crate::reading;
 use anyhow::{Result, bail};
-use n2_data::{Capability, DpiStage, Store};
+use n2_data::{Capability, DpiStage, ErrorKind, Store, Subject};
 use n2_device::WriteGate;
 use n2_device::writes::payload::MAX_DPI_STAGES as MAX_STAGES;
 use n2_device::{Intent, Need};
@@ -112,10 +112,10 @@ fn stages(ctx: &Ctx<'_>, values: &[u16], active: u8, volatile: bool) -> Result<O
         ));
     }
     if values.len() > MAX_STAGES {
-        bail!(
+        bail!(ErrorKind::BadInput(Subject::DpiStages).error(format!(
             "dpi stages need 1 to {MAX_STAGES} values, got {}",
             values.len()
-        );
+        )));
     }
     validate_active(active, values.len())?;
     let want: Vec<DpiStage> = values.iter().map(|&v| DpiStage::symmetric(v)).collect();

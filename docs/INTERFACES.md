@@ -33,7 +33,18 @@ There is no `n2-cli-support`: `--json` output helpers and error-tip handling are
 
 ## Errors
 
-All crates use the third-party `anyhow` crate (`anyhow::{Result, Context, bail, ensure, anyhow}`). CLI tips match on the `{e:#}` string.
+All crates use the third-party `anyhow` crate (`anyhow::{Result, Context, bail, ensure, anyhow}`).
+Errors a caller must tell apart carry a kind (REFACTOR_PLAN D1): `n2_data::error::{ErrorKind, Subject,
+KindError, kind_of}`. A producer raises `bail!(ErrorKind::Paused.error(msg))`, `ensure!(ok,
+ErrorKind::VerifyFailed.error(format!(..)))` or adds a kinded `.with_context(|| kind.error(..))`
+layer; the text is the message alone, so output is unchanged. `kind_of(&anyhow::Error)` returns the
+OUTERMOST kinded layer (so `'x' is not a bind output` wins over the inner `unknown key`). Kinds:
+`Paused, VerifyFailed, Unsupported, NotConnected, NoMatch, UnknownDevice, Ambiguous, Unverified,
+NotFound(Subject), BadInput(Subject)`, `Subject = Profile|Look|Key|Output|Button|Colour|DpiStages|PollingRate`.
+CLI tips (`tips::tip_for_kind`) and tests match on the kind, never on wording. The one exception is
+OS text we do not own: an `std::io::Error` of kind `PermissionDenied` in the chain gets the
+platform access tip. `bindings::ApplyOutcome::failed` keeps `anyhow::Error`s (not strings) so a
+kind survives a bulk write.
 
 ## n2-data (implemented; pure models, serde only)
 

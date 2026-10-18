@@ -3,7 +3,7 @@
 
 use crate::read::{DPI_STAGE_STRIDE, DPI_STAGES_SIZE};
 use anyhow::{Result, bail};
-use n2_data::{DpiStage, Store};
+use n2_data::{DpiStage, ErrorKind, Store, Subject};
 
 pub use crate::read::MAX_DPI_STAGES;
 
@@ -50,13 +50,16 @@ pub fn active_index(stage_count: usize, active: u8) -> usize {
 /// [`DPI_STAGES_SIZE`] long; unused slots stay zero.
 pub fn build_dpi_stages_payload(stages: &[DpiStage], active: u8, store: Store) -> Result<Vec<u8>> {
     if stages.is_empty() {
-        bail!("refusing to write an empty DPI stage table");
+        bail!(
+            ErrorKind::BadInput(Subject::DpiStages)
+                .error("refusing to write an empty DPI stage table")
+        );
     }
     if stages.len() > MAX_DPI_STAGES {
-        bail!(
+        bail!(ErrorKind::BadInput(Subject::DpiStages).error(format!(
             "too many DPI stages: {} (the device table holds at most {MAX_DPI_STAGES})",
             stages.len()
-        );
+        )));
     }
     for s in stages {
         check_dpi(s.x, s.y)?;
@@ -111,6 +114,7 @@ pub fn brightness_level(pct: u8) -> u8 {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use n2_data::kind_of;
 
     #[test]
     fn dpi_args_are_big_endian_with_the_plane_first() {
@@ -174,11 +178,9 @@ mod tests {
     fn stage_lists_are_validated() {
         assert!(build_dpi_stages_payload(&[], 0, Store::Volatile).is_err());
         let six = vec![DpiStage::symmetric(800); 6];
-        assert!(
-            build_dpi_stages_payload(&six, 0, Store::Volatile)
-                .unwrap_err()
-                .to_string()
-                .contains("too many")
+        assert_eq!(
+            kind_of(&build_dpi_stages_payload(&six, 0, Store::Volatile).unwrap_err()),
+            Some(ErrorKind::BadInput(Subject::DpiStages))
         );
         let five = vec![DpiStage::symmetric(800); 5];
         assert!(build_dpi_stages_payload(&five, 4, Store::Volatile).is_ok());

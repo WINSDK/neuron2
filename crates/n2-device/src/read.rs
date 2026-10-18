@@ -4,7 +4,7 @@
 
 use crate::Device;
 use anyhow::{Result, bail, ensure};
-use n2_data::{DpiStage, Store};
+use n2_data::{DpiStage, ErrorKind, Store};
 use n2_wire::{ARGS_LEN, ledger};
 
 /// Per-stage record stride in the DPI stage table body: `{stage_id, X_hi, X_lo, Y_hi, Y_lo, 0, 0}`.
@@ -121,10 +121,10 @@ pub fn decode_dpi_table(s: &[u8]) -> DpiTable {
 /// table, and reporting it as the configured list would be wrong.
 pub fn dpi_stages(dev: &Device, store: Store) -> Result<DpiTable> {
     let Some(spec) = dev.def.command(ledger::DPI_STAGES_ACTIVE_GET.name) else {
-        bail!(
+        bail!(ErrorKind::Unsupported.error(format!(
             "device '{}' has no configured stage-list getter (0x04/0x86)",
             dev.def.name
-        );
+        )));
     };
     Ok(decode_dpi_table(&dev.exec_dynamic(
         spec.class,
@@ -266,6 +266,7 @@ pub fn button_function(
 mod tests {
     use super::*;
     use crate::testutil::{naga_over, widow_over};
+    use n2_data::kind_of;
     use n2_testkit::MockDevice;
     use std::sync::Arc;
 
@@ -381,7 +382,7 @@ mod tests {
         def.commands.remove("dpi_stages_active");
         let d = Device::with_transport(def, 0xA7, Box::new(m.handle()));
         let e = dpi_stages(&d, Store::Volatile).unwrap_err();
-        assert!(e.to_string().contains("0x04/0x86"), "{e}");
+        assert_eq!(kind_of(&e), Some(ErrorKind::Unsupported), "{e:#}");
         assert!(m.asked().is_empty());
     }
 

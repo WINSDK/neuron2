@@ -2,6 +2,7 @@ use crate::Profile;
 use crate::migrate::{self, Loaded};
 use crate::profile::{name_conflict, sanitize};
 use anyhow::{Context, Result, bail};
+use n2_data::{ErrorKind, Subject};
 use std::path::{Path, PathBuf};
 
 /// A directory of profiles (`<name>.toml`). [`ProfileStore::default_dir`] is the run root's
@@ -63,7 +64,10 @@ impl ProfileStore {
     /// Save, replacing a profile that files under the same key. Refuses unusable names.
     pub fn save(&self, profile: &Profile) -> Result<PathBuf> {
         if let Some(why) = name_conflict(&profile.name) {
-            bail!("cannot save profile '{}': {why}", profile.name);
+            bail!(
+                ErrorKind::BadInput(Subject::Profile)
+                    .error(format!("cannot save profile '{}': {why}", profile.name))
+            );
         }
         let text = migrate::render(profile)?;
         std::fs::create_dir_all(&self.dir)
@@ -81,7 +85,10 @@ impl ProfileStore {
     /// `<name>.rules.toml` from the original neuron adds a warning: its triggers are ignored.
     pub fn load(&self, name: &str) -> Result<Loaded> {
         let Some(path) = self.find(name) else {
-            bail!("no profile named '{name}' in {}", self.dir.display());
+            bail!(ErrorKind::NotFound(Subject::Profile).error(format!(
+                "no profile named '{name}' in {}",
+                self.dir.display()
+            )));
         };
         let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         let stem = path
@@ -146,7 +153,10 @@ impl ProfileStore {
     /// cursor when it pointed here.
     pub fn delete(&self, name: &str) -> Result<()> {
         let Some(path) = self.find(name) else {
-            bail!("no profile named '{name}' in {}", self.dir.display());
+            bail!(ErrorKind::NotFound(Subject::Profile).error(format!(
+                "no profile named '{name}' in {}",
+                self.dir.display()
+            )));
         };
         std::fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
         Ok(())

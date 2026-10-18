@@ -1,5 +1,6 @@
 use crate::key;
 use anyhow::{Error, bail};
+use n2_data::{ErrorKind, Subject};
 use std::fmt;
 use std::str::FromStr;
 
@@ -24,7 +25,9 @@ impl FromStr for Button {
         };
         match parsed {
             Ok(v) => Ok(Button(v)),
-            Err(_) => bail!("'{s}' is not a button id (0-255, decimal or 0x hex)"),
+            Err(_) => bail!(ErrorKind::BadInput(Subject::Button).error(format!(
+                "'{s}' is not a button id (0-255, decimal or 0x hex)"
+            ))),
         }
     }
 }
@@ -121,13 +124,18 @@ impl FromStr for Output {
         if let Some(rest) = lower.strip_prefix("mouse:") {
             return match MouseButton::ALL.iter().find(|b| b.name() == rest.trim()) {
                 Some(&button) => Ok(Output::Mouse { button }),
-                None => bail!("unknown mouse button '{rest}' (left, right, middle, back, forward)"),
+                None => bail!(ErrorKind::BadInput(Subject::Output).error(format!(
+                    "unknown mouse button '{rest}' (left, right, middle, back, forward)"
+                ))),
             };
         }
         if let Some(rest) = lower.strip_prefix("dpi:") {
             return match DpiStep::ALL.iter().find(|d| d.name() == rest.trim()) {
                 Some(&step) => Ok(Output::Dpi { step }),
-                None => bail!("unknown DPI action '{rest}' (up, down, cycle)"),
+                None => bail!(
+                    ErrorKind::BadInput(Subject::Output)
+                        .error(format!("unknown DPI action '{rest}' (up, down, cycle)"))
+                ),
             };
         }
         let (mods, usage) = key::parse_key(t)?;

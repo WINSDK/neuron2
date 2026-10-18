@@ -7,7 +7,7 @@ use crate::reading;
 use crate::spec::parse_colour;
 use crate::tips::nearest;
 use anyhow::{Result, bail};
-use n2_data::{Capability, Rgb};
+use n2_data::{Capability, ErrorKind, Rgb, Subject};
 use n2_device::WriteGate;
 use n2_device::{Intent, Need};
 use n2_lighting::{KeyLayout, Look, store};
@@ -86,7 +86,7 @@ fn show(ctx: &Ctx<'_>) -> Result<Out> {
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::Lighting), Intent::Read)?;
     let Some(l) = d.def.lighting.as_ref() else {
-        bail!("no connected device has lighting")
+        bail!(ErrorKind::NoMatch.error("no connected device has lighting"))
     };
     let brightness = if d.def.supports(Capability::Brightness) {
         reading::brightness_percent(&d).ok()
@@ -186,8 +186,12 @@ fn apply(ctx: &Ctx<'_>, look: &Look, volatile: bool) -> Result<Out> {
 fn missing(name: &str) -> anyhow::Error {
     let names = store::list().unwrap_or_default();
     match nearest(name, names.iter().map(String::as_str)) {
-        Some(near) => anyhow::anyhow!("no look named '{name}' (did you mean '{near}'?)"),
-        None => anyhow::anyhow!("no look named '{name}'"),
+        Some(near) => ErrorKind::NotFound(Subject::Look)
+            .error(format!("no look named '{name}' (did you mean '{near}'?)"))
+            .into(),
+        None => ErrorKind::NotFound(Subject::Look)
+            .error(format!("no look named '{name}'"))
+            .into(),
     }
 }
 

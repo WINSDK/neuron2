@@ -4,7 +4,7 @@ use super::{Ctx, verdict};
 use crate::out::Out;
 use crate::reading;
 use anyhow::{Result, bail};
-use n2_data::{Capability, DeviceDef};
+use n2_data::{Capability, DeviceDef, ErrorKind, Subject};
 use n2_device::WriteGate;
 use n2_device::writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
 use n2_device::{Intent, Need};
@@ -28,10 +28,7 @@ pub fn validate(def: &DeviceDef, hz: u32) -> Result<()> {
     let ok = allowed_rates(def);
     if !ok.contains(&hz) {
         let list: Vec<String> = ok.iter().map(ToString::to_string).collect();
-        bail!(
-            "{hz} Hz is not a polling rate this device takes ({}); polling rate must be one of those",
-            list.join(", ")
-        );
+        bail!(ErrorKind::BadInput(Subject::PollingRate).error(format!("{hz} Hz is not a polling rate this device takes ({}); polling rate must be one of those", list.join(", "))));
     }
     Ok(())
 }

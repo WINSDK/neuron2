@@ -1,7 +1,7 @@
 use crate::Profile;
 use crate::backup::{Backup, now_unix};
 use anyhow::{Result, bail};
-use n2_data::{DeviceDef, DpiStage, Store};
+use n2_data::{DeviceDef, DpiStage, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
 use std::fmt;
 use std::path::PathBuf;
@@ -65,7 +65,11 @@ impl Profile {
     pub fn plan(&self, def: &DeviceDef) -> Result<ApplyReport> {
         let issues = self.range_issues();
         if !issues.is_empty() {
-            bail!("profile '{}' is invalid: {}", self.name, issues.join("; "));
+            bail!(ErrorKind::BadInput(Subject::Profile).error(format!(
+                "profile '{}' is invalid: {}",
+                self.name,
+                issues.join("; ")
+            )));
         }
         let gaps = self.device_gaps(def);
         let gap = |field: &str| gaps.iter().any(|(f, _)| *f == field);
@@ -115,7 +119,11 @@ impl Profile {
     pub fn apply(&self, device: &Device, opts: &ApplyOptions) -> Result<ApplyReport> {
         let issues = self.range_issues();
         if !issues.is_empty() {
-            bail!("profile '{}' is invalid: {}", self.name, issues.join("; "));
+            bail!(ErrorKind::BadInput(Subject::Profile).error(format!(
+                "profile '{}' is invalid: {}",
+                self.name,
+                issues.join("; ")
+            )));
         }
         let gate = WriteGate::new(device)?;
         let store = Store::from_persist(self.persist);
@@ -225,7 +233,7 @@ impl Profile {
                     }
                 }
                 for (b, why) in out.failed {
-                    r.skipped.push((format!("bind.{b}"), why));
+                    r.skipped.push((format!("bind.{b}"), format!("{why:#}")));
                 }
             }
             Err(e) => r.skipped.push(("bindings".into(), format!("{e:#}"))),

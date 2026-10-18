@@ -1,7 +1,7 @@
 use crate::record::{self, decode, encode, read_record};
 use crate::{Button, Output};
 use anyhow::{Context, Result, bail};
-use n2_data::{Capability, DeviceDef, Store};
+use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -105,11 +105,12 @@ impl fmt::Display for BindChange {
     }
 }
 
-/// What a bulk write did. A partly failed apply reports both sides; nothing is rolled back.
+/// What a bulk write did. A partly failed apply reports both sides; nothing is rolled back. A
+/// failure keeps its error (and so its [`ErrorKind`]); render it with `{:#}`.
 #[derive(Debug, Default)]
 pub struct ApplyOutcome {
     pub written: Vec<Button>,
-    pub failed: Vec<(Button, String)>,
+    pub failed: Vec<(Button, anyhow::Error)>,
 }
 
 impl ApplyOutcome {
@@ -179,14 +180,22 @@ impl BindingSet {
         out
     }
 
-    /// [`issues`](Self::issues) as an error listing all of them.
+    /// [`issues`](Self::issues) as an error listing all of them. Its kind is `Unsupported` when
+    /// the device has no button functions, `BadInput(Button)` when a button is not on the device,
+    /// else `BadInput(Key)`.
     pub fn validate(&self, def: &DeviceDef) -> Result<()> {
         let issues = self.issues(def);
         if issues.is_empty() {
-            Ok(())
-        } else {
-            bail!("invalid bindings: {}", issues.join("; "))
+            return Ok(());
         }
+        let kind = if !def.supports(Capability::ButtonFunction) {
+            ErrorKind::Unsupported
+        } else if self.binds.keys().any(|b| def.button(b.0).is_none()) {
+            ErrorKind::BadInput(Subject::Button)
+        } else {
+            ErrorKind::BadInput(Subject::Key)
+        };
+        bail!(kind.error(format!("invalid bindings: {}", issues.join("; "))))
     }
 
     /// Outputs whose wire encoding is not hardware-confirmed.
@@ -287,17 +296,17 @@ impl BindingSet {
                     .iter()
                     .map(|(b, o)| format!("button {b} = {o}"))
                     .collect();
-                bail!(
+                bail!(ErrorKind::Unverified.error(format!(
                     "{} not hardware-verified on any device yet; pass allow-unverified to write anyway",
                     list.join(", ")
-                );
+                )));
             }
         }
         let mut outcome = ApplyOutcome::default();
         for (&button, &out) in &self.binds {
             match gate.write_button(button.0, encode(out), store) {
                 Ok(()) => outcome.written.push(button),
-                Err(e) => outcome.failed.push((button, format!("{e:#}"))),
+                Err(e) => outcome.failed.push((button, e)),
             }
         }
         Ok(outcome)
@@ -307,13 +316,15 @@ impl BindingSet {
     pub fn restore_stock(gate: &WriteGate<'_>, store: Store) -> Result<ApplyOutcome> {
         let def = &gate.device().def;
         if def.buttons.is_empty() {
-            bail!("{} lists no reassignable buttons", def.name);
+            bail!(
+                ErrorKind::Unsupported.error(format!("{} lists no reassignable buttons", def.name))
+            );
         }
         let mut outcome = ApplyOutcome::default();
         for spec in &def.buttons {
             match gate.write_button(spec.id, record::stock(spec.stock_usage), store) {
                 Ok(()) => outcome.written.push(Button(spec.id)),
-                Err(e) => outcome.failed.push((Button(spec.id), format!("{e:#}"))),
+                Err(e) => outcome.failed.push((Button(spec.id), e)),
             }
         }
         Ok(outcome)
@@ -453,8 +464,15 @@ mod tests {
         s.bind(Button(5), key("a"));
         assert!(s.validate(&def(true)).is_ok());
         s.bind(Button(9), key("b"));
-        let err = s.validate(&def(true)).unwrap_err().to_string();
-        assert!(err.contains("button 9"), "{err}");
+        let err = s.validate(&def(true)).unwrap_err();
+        assert_eq!(
+            n2_data::kind_of(&err),
+            Some(ErrorKind::BadInput(Subject::Button))
+        );
+        assert_eq!(
+            n2_data::kind_of(&s.validate(&def(false)).unwrap_err()),
+            Some(ErrorKind::Unsupported)
+        );
         assert!(s.issues(&def(false))[0].contains("no firmware button-function"));
         assert!(BindingSet::new().validate(&def(false)).is_ok());
         let mut z = BindingSet::new();
