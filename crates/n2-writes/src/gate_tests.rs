@@ -631,6 +631,38 @@ fn custody_returns_a_firmware_device_from_driver_mode_and_can_be_released() {
 }
 
 #[test]
+fn a_gate_that_took_driver_custody_releases_it_on_drop() {
+    let _l = n2_testkit::lock();
+    let m = widow_mock();
+    let d = over(builtin_def("blackwidow").unwrap(), 0x221, &m);
+    {
+        let g = WriteGate::new(&d).unwrap();
+        g.set_static_colour(Rgb::new(1, 2, 3), Store::Volatile)
+            .unwrap();
+        assert_eq!(read::device_mode(&d).unwrap(), ledger::MODE_DRIVER);
+    }
+    let modes: Vec<u8> = m.args_sent(0, 4).iter().map(|a| a[0]).collect();
+    assert_eq!(modes, vec![3, 0], "driver for the write, firmware again after");
+    assert_eq!(read::device_mode(&d).unwrap(), ledger::MODE_NORMAL);
+
+    // Already in driver mode before the gate: nothing to undo.
+    {
+        let g = WriteGate::new(&d).unwrap();
+        g.set_device_mode(ledger::MODE_DRIVER).unwrap();
+    }
+    {
+        let g = WriteGate::new(&d).unwrap();
+        g.set_static_colour(Rgb::WHITE, Store::Volatile).unwrap();
+    }
+    assert_eq!(read::device_mode(&d).unwrap(), ledger::MODE_DRIVER);
+
+    // A gate that never wrote, or a firmware-custody device, sends no release.
+    let n = m.args_sent(0, 4).len();
+    drop(WriteGate::new(&d).unwrap());
+    assert_eq!(m.args_sent(0, 4).len(), n);
+}
+
+#[test]
 fn a_mode_switch_the_device_does_not_hold_aborts_the_write() {
     let _l = n2_testkit::lock();
     // the getter keeps saying driver mode, whatever is written

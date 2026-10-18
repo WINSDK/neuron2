@@ -1,7 +1,7 @@
 # neuron2 refactor plan
 
-Status: PLAN ONLY. Nothing below has been executed except the items under "Done during the
-review" at the end. Ranked by value / risk; effort is S (< 1 h), M (half a day), L (a day+).
+Status: EXECUTED except C1 (see "Execution log" at the end for what was done per item, what was
+skipped and why). Ranked by value / risk; effort is S (< 1 h), M (half a day), L (a day+).
 
 The workspace was written by four agents working in isolation (A: err/data/fs/wire/transport/testkit,
 B: device/writes/lighting, C: bindings/profile, D: cli). Most findings are seams between those
@@ -84,3 +84,16 @@ Size (lines incl. tests): err 259, data 596, wire 409, fs 715, lighting 699, tes
 - n2-writes: doc comments on `BUTTON_PERSIST_PROVEN` / `write_button` now describe what the code
   does (C1) instead of "Persist is refused".
 - n2-cli: the `dpi stages` tip suggested a non-existent `dpi stages set` subcommand.
+
+## Execution log
+
+One jj commit per item, in the suggested order. Every item passed `cargo test --workspace`,
+`cargo clippy --workspace --all-targets` (0 warnings) and the Linux `cargo check` before its commit.
+
+- C1: NOT done (owner decision pending). `bind set/clear --persist`, `profile apply --persist` and
+  `Backup::restore(.., Persist)` still write the volatile direct profile 0 while reporting persist;
+  the tests pinning that behaviour are unchanged.
+- C2: done. `WriteGate` remembers when it switched a `Driver`-custody device into driver mode and
+  puts the prior mode back on drop (best effort, skipped while paused). `set_device_mode` /
+  `release_custody` clear that memo. Not verified on hardware: whether the BlackWidow keeps a
+  host-written static colour after returning to firmware mode.

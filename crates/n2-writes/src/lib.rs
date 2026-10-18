@@ -58,6 +58,22 @@ pub struct WriteGate<'a> {
     device: &'a Device,
     /// Custody (device mode) memo: the first write round-trips the mode, later ones are free.
     custody: Cell<bool>,
+    /// The mode to put back when the gate is dropped: set only when THIS gate switched a
+    /// `Driver`-custody device into driver mode (which disables its onboard functions).
+    restore: Cell<Option<u8>>,
+}
+
+impl Drop for WriteGate<'_> {
+    /// Release driver custody this gate took: return the device to the mode it was in, so a
+    /// `Driver`-custody device does not stay in driver mode (onboard functions off) after a write.
+    /// Best effort: a drop cannot report an error, and a paused gate writes nothing.
+    fn drop(&mut self) {
+        if let Some(mode) = self.restore.take()
+            && !writes_paused()
+        {
+            let _ = self.write_mode(mode);
+        }
+    }
 }
 
 impl<'a> WriteGate<'a> {
@@ -67,6 +83,7 @@ impl<'a> WriteGate<'a> {
         Ok(WriteGate {
             device,
             custody: Cell::new(false),
+            restore: Cell::new(None),
         })
     }
 
@@ -128,6 +145,9 @@ impl<'a> WriteGate<'a> {
         match self.device.def.custody {
             n2_data::Custody::Driver if prior != Some(ledger::MODE_DRIVER) => {
                 self.write_mode(ledger::MODE_DRIVER)?;
+                // An unreadable prior mode is taken to be the firmware default.
+                self.restore
+                    .set(Some(prior.unwrap_or(ledger::MODE_NORMAL)));
             }
             n2_data::Custody::Firmware if prior == Some(ledger::MODE_DRIVER) => {
                 self.write_mode(ledger::MODE_NORMAL)?;
@@ -161,14 +181,18 @@ impl<'a> WriteGate<'a> {
         );
         self.write_mode(mode)?;
         self.custody.set(true);
+        // An explicit mode choice is the caller's; the gate does not undo it on drop.
+        self.restore.set(None);
         Ok(())
     }
 
-    /// Return the device to firmware (normal) mode: re-enables onboard buttons and the firmware's own
-    /// wake-restore. Call when finished with a `Driver`-custody device.
+    /// Return the device to firmware (normal) mode now: re-enables onboard buttons and the
+    /// firmware's own wake-restore. Dropping a gate that took driver custody does this too.
     pub fn release_custody(&self) -> Result<()> {
         ensure!(!writes_paused(), "writes are paused (--safe)");
-        self.write_mode(ledger::MODE_NORMAL)
+        self.write_mode(ledger::MODE_NORMAL)?;
+        self.restore.set(None);
+        Ok(())
     }
 
     // ── DPI ───────────────────────────────────────────────────────────────────────────────────
