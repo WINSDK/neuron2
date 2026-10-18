@@ -116,20 +116,19 @@ pub fn decode_dpi_table(s: &[u8]) -> DpiTable {
     DpiTable { active, stages }
 }
 
-/// Read the user's CONFIGURED stage list (`04/86`) from `store`'s plane.
+/// Read the user's CONFIGURED stage list (`04/86`, the def's `dpi_stages_active`) from `store`'s
+/// plane. There is no fallback to the `dpi_stages` (`04/83`) hardware slot table: it is a different
+/// table, and reporting it as the configured list would be wrong.
 pub fn dpi_stages(dev: &Device, store: Store) -> Result<DpiTable> {
-    let (c, i) = (
-        ledger::DPI_STAGES_ACTIVE_GET.class,
-        ledger::DPI_STAGES_ACTIVE_GET.id,
-    );
-    let spec = dev
-        .def
-        .command("dpi_stages_active")
-        .or_else(|| dev.def.command("dpi_stages"));
-    let (c, i) = spec.map_or((c, i), |s| (s.class, s.id));
+    let Some(spec) = dev.def.command(ledger::DPI_STAGES_ACTIVE_GET.name) else {
+        bail!(
+            "device '{}' has no configured stage-list getter (0x04/0x86)",
+            dev.def.name
+        );
+    };
     Ok(decode_dpi_table(&dev.exec_dynamic(
-        c,
-        i,
+        spec.class,
+        spec.id,
         DPI_STAGES_SIZE,
         &[store.byte()],
     )?))
@@ -373,6 +372,17 @@ mod tests {
             vec![DpiStage::symmetric(800), DpiStage::symmetric(30000)]
         );
         assert_eq!(m.args_sent(4, 0x86)[0][0], 1);
+    }
+
+    #[test]
+    fn dpi_stages_never_reads_the_hardware_slot_table_instead() {
+        let m = Arc::new(MockDevice::razer(0xA7, "n").answering(0x04, 0x83, &[0, 1, 1]));
+        let mut def = crate::registry::builtin_def("naga").unwrap();
+        def.commands.remove("dpi_stages_active");
+        let d = Device::with_transport(def, 0xA7, Box::new(m.handle()));
+        let e = dpi_stages(&d, Store::Volatile).unwrap_err();
+        assert!(e.to_string().contains("0x04/0x86"), "{e}");
+        assert!(m.asked().is_empty());
     }
 
     #[test]

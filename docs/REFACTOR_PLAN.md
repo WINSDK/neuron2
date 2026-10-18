@@ -105,3 +105,8 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   (new `read::brightness_percent_in`) from `store`'s plane and sets `persist` from it. CLI:
   `profile save` captures the live plane, or the onboard plane with `--persist` (it says which in
   a `note:` line); `profile diff A` reads the plane A targets; `profile backup` stays live.
+- C5: done (removed, not documented). `read::dpi_stages` needs the def's `dpi_stages_active`
+  (04/86) and errors without it; `Capability::DpiStages` now requires `dpi_stages_active` (the
+  getter the read uses) instead of `dpi_stages` (04/83). Both built-ins are unaffected (the Naga
+  has both, the BlackWidow neither); a synthesized def whose 04/86 probe did not answer no longer
+  claims stage reads.

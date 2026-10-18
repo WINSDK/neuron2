@@ -61,7 +61,8 @@ impl Capability {
         match self {
             Capability::Dpi => &["dpi"],
             Capability::SetDpi => &["set_dpi"],
-            Capability::DpiStages => &["dpi_stages"],
+            // the configured list (04/86), the table stage reads and verifies use
+            Capability::DpiStages => &["dpi_stages_active"],
             Capability::SetDpiStages => &["set_dpi_stages"],
             Capability::Polling => &["polling_rate"],
             Capability::SetPolling => &["set_polling"],
