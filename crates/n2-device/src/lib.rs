@@ -8,8 +8,7 @@
 //! * [`writes`] - [`WriteGate`], the single entry point for verified hardware writes, plus the pure
 //!   payload and lighting-report builders it sends.
 //! * [`read`] - typed getters (firmware, battery, DPI, stages, polling, brightness, storage, buttons).
-//! * [`discover`] / [`synth`] - registry-free fingerprinting and the autoprobe that synthesizes a
-//!   definition for an unknown Razer pipe.
+//! * [`synth`] - the autoprobe that synthesizes a definition for an unknown Razer pipe.
 //!
 //! Pure data models (the definition, `Capability`, stores and colours) live in `n2-data` and are
 //! imported from there (this crate does not re-export them); this crate holds the behaviour that
@@ -18,7 +17,6 @@
 #![forbid(unsafe_code)]
 
 pub mod device;
-pub mod discover;
 pub mod read;
 pub mod registry;
 pub mod synth;

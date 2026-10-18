@@ -1,7 +1,7 @@
 //! The firmware button-function record (7 bytes: `[category, len, data x5]`, the tail of the
 //! `02/0C` payload) and its relation to [`Output`].
 //!
-//! Categories (ledger `razer/button/function-set`): `00` off, `01` mouse, `02` keyboard
+//! Categories (ledger `razer/button/function-set`): `00` off (not modelled), `01` mouse, `02` keyboard
 //! `[mods, usage]`, `06` DPI. Only the keyboard layout is confirmed on hardware; the mouse and DPI
 //! data bytes below follow the documented layout and are UNVERIFIED (see
 //! [`Output::is_hardware_verified`]).
@@ -10,7 +10,6 @@ use crate::bindings::{Button, DpiStep, MouseButton, Output};
 use anyhow::Result;
 use n2_device::{ButtonRecord, Device};
 
-pub const CATEGORY_OFF: u8 = 0x00;
 pub const CATEGORY_MOUSE: u8 = 0x01;
 pub const CATEGORY_KEYBOARD: u8 = 0x02;
 pub const CATEGORY_DPI: u8 = 0x06;

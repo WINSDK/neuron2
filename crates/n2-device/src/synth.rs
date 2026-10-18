@@ -29,7 +29,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::discover::PROBE_TX;
+/// The transaction id the probes use (getters ignore it).
+const PROBE_TX: u8 = 0x1F;
 
 /// A setter emitted alongside its proven getter (never probed: writes are not probes).
 struct Setter {

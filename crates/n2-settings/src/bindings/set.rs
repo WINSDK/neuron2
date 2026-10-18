@@ -131,10 +131,6 @@ impl BindingSet {
         self.binds.insert(button, out)
     }
 
-    pub fn unbind(&mut self, button: Button) -> Option<Output> {
-        self.binds.remove(&button)
-    }
-
     #[must_use]
     pub fn get(&self, button: Button) -> Option<Output> {
         self.binds.get(&button).copied()

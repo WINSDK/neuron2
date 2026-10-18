@@ -3,8 +3,8 @@
 //! A status byte is not evidence: real firmware has been observed answering SUCCESS with an
 //! all-zero body for hundreds of unknown opcodes. [`MockDevice::parroting`] reproduces that, so
 //! validators can be written against it. Phantoms test MECHANISM (failure modes, framing, state
-//! machines); for the vocabulary of a real board assert against a curated device definition or a
-//! recorded [`crate::Tape`], never against a table the code under test also reads.
+//! machines); for the vocabulary of a real board assert against a curated device definition, never against
+//! a table the code under test also reads.
 
 use anyhow::{Result, bail};
 use n2_transport::mock::Phantom;

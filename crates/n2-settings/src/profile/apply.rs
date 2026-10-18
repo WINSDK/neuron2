@@ -1,7 +1,7 @@
 use crate::profile::Profile;
 use crate::profile::backup::{Backup, now_unix};
 use anyhow::{Result, bail};
-use n2_data::{DeviceDef, DpiStage, ErrorKind, Store, Subject};
+use n2_data::{DpiStage, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
 use std::fmt;
 use std::path::PathBuf;
@@ -60,59 +60,6 @@ impl fmt::Display for ApplyReport {
 }
 
 impl Profile {
-    /// What [`apply`](Self::apply) would do on `def`, without touching hardware. Errs on range
-    /// problems; capability gaps are listed as skips.
-    pub fn plan(&self, def: &DeviceDef) -> Result<ApplyReport> {
-        let issues = self.range_issues();
-        if !issues.is_empty() {
-            bail!(ErrorKind::BadInput(Subject::Profile).error(format!(
-                "profile '{}' is invalid: {}",
-                self.name,
-                issues.join("; ")
-            )));
-        }
-        let gaps = self.device_gaps(def);
-        let gap = |field: &str| gaps.iter().any(|(f, _)| *f == field);
-        let mut r = ApplyReport::default();
-        let store = if self.persist { "onboard" } else { "volatile" };
-        if !self.dpi_stages.is_empty() {
-            if !gap("dpi_stages") {
-                r.applied
-                    .push(format!("dpi stages {} ({store})", join(&self.dpi_stages)));
-            }
-        } else if let Some(d) = self.dpi.filter(|_| !gap("dpi")) {
-            r.applied.push(format!("dpi {d} ({store})"));
-        }
-        if let Some(h) = self.polling_hz.filter(|_| !gap("polling_hz")) {
-            r.applied.push(format!("polling {h} Hz"));
-        }
-        if let Some(b) = self.brightness.filter(|_| !gap("brightness")) {
-            r.applied.push(format!("brightness {b}% ({store})"));
-        }
-        if let Some(l) = self.look.as_ref().filter(|_| !gap("look")) {
-            if let Some(c) = l.colour {
-                r.applied
-                    .push(format!("static colour {} ({store})", c.to_hex()));
-            }
-            if !l.keys.is_empty() {
-                r.applied.push(format!("{} per-key colours", l.keys.len()));
-            }
-        }
-        if let Some(b) = self
-            .bindings
-            .as_ref()
-            .filter(|b| !b.is_empty() && !gap("bindings"))
-        {
-            for (button, out) in &b.binds {
-                r.applied.push(format!("button {button} = {out} ({store})"));
-            }
-        }
-        for (field, why) in gaps {
-            r.skipped.push((field.into(), why));
-        }
-        Ok(r)
-    }
-
     /// Write every set field to `device` through the gate. Range problems fail up front, before
     /// any write. After that, fields are independent: one that the device lacks, or whose write
     /// fails, is reported in [`ApplyReport::skipped`] and the rest still go.
@@ -252,62 +199,6 @@ fn join(v: &[u16]) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::profile::model::tests::{full_def, sample};
-
-    #[test]
-    fn plan_lists_every_write_without_a_device() {
-        let r = sample().plan(&full_def()).unwrap();
-        assert_eq!(
-            r.applied,
-            [
-                "dpi stages 800/1600 (onboard)",
-                "polling 1000 Hz",
-                "brightness 40% (onboard)",
-                "static colour #ff0000 (onboard)",
-                "button 5 = ctrl+s (onboard)",
-            ]
-        );
-        assert!(r.is_complete(), "{r}");
-    }
-
-    #[test]
-    fn plan_skips_what_the_device_lacks() {
-        let mut d = full_def();
-        d.commands.remove("set_brightness");
-        d.buttons.clear();
-        let r = sample().plan(&d).unwrap();
-        let skipped: Vec<&str> = r.skipped.iter().map(|s| s.0.as_str()).collect();
-        assert!(
-            skipped.contains(&"brightness") && skipped.contains(&"bindings"),
-            "{skipped:?}"
-        );
-        assert!(
-            !r.applied
-                .iter()
-                .any(|a| a.starts_with("brightness") || a.starts_with("button"))
-        );
-    }
-
-    #[test]
-    fn plan_refuses_bad_ranges_and_lists_per_key_looks() {
-        let mut p = sample();
-        p.dpi = Some(1);
-        assert!(p.plan(&full_def()).is_err());
-        let mut p = sample();
-        p.look.as_mut().unwrap().keys.insert(0, n2_data::Rgb::WHITE);
-        let r = p.plan(&full_def()).unwrap();
-        assert!(r.applied.iter().any(|s| s == "1 per-key colours"), "{r}");
-    }
-
-    #[test]
-    fn single_dpi_when_no_stage_list() {
-        let mut p = Profile::new("x");
-        p.dpi = Some(1200);
-        assert_eq!(
-            p.plan(&full_def()).unwrap().applied,
-            ["dpi 1200 (volatile)"]
-        );
-    }
 
     #[test]
     fn report_text() {

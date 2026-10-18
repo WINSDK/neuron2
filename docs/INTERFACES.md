@@ -65,7 +65,7 @@ If you need another shared pure type, ask for it in n2-data rather than creating
   `data_dir_from(env_fn)`, `run_root()` (order: `RunDirPin` > `NEURON2_RUN_DIR` > exe dir if `portable.flag`
   or cargo scratch dir (`deps`, `examples`, ...) > `data_dir()`), `RunDirPin::to(&Path)` (RAII, nests, no env
   mutation; serialize pinning tests on your own lock), layout fns `profiles_dir() devices_dir()
-  devices_auto_dir() bindings_dir() looks_dir() backups_dir() active_profile_path()`, `ensure_dir(&Path)`.
+  devices_auto_dir() looks_dir() backups_dir() active_profile_path()`, `ensure_dir(&Path)`.
 - `names`: `RESERVED_DEVICE_NAMES`, `is_reserved(stem)`, `is_strict_stem(name, max_len)` (shared by every store, D3).
 - `atomic_write(&Path, &[u8]) -> io::Result<()>`: temp+fsync+rename, `ReplaceFileW` on Windows over an existing
   file. Does not create parent directories.
@@ -120,8 +120,7 @@ Wire lock names: `Local\neuron2-wire-<fnv>` (Windows), `$XDG_RUNTIME_DIR/neuron2
 `parroting()`, `stateful(set:(c,i), get:(c,i))` (a write becomes visible to the getter: use for read-back verify),
 `faulting(Fault)`, runtime `inject(Fault)`, `unplug()`, inspection `log()`, `asked()`, `args_sent(class,id)`,
 `handle()` (a `Transport`). `Fault::{Silence, CrossTalk, Garbage(Vec<u8>), CrcCorrupt, ShortRead(n), Yank, Blip}`.
-`Tape`/`Event::{Set,Get}`/`Recorder<T>`/`TapePlayer` (text format `> hex` / `< hex`), `Rng` (xorshift64*:
-`new(seed) next_u64 next_u32 next_u8 range chance fill_bytes bytes shuffle`).
+(`Tape`/`Recorder`/`TapePlayer` and `Rng` were deleted: nothing outside their own tests used them; REFACTOR_PLAN S5.)
 Typical test: `let _l = n2_testkit::lock(); let dev = Arc::new(MockDevice::razer(0xA7,"x").answering(..)); let _g = n2_testkit::bus(&[dev.clone()]);`
 The phantom's reply is a valid framed `razer_report` echoing tx/class/id/size, status 2 (or the scripted status);
 unknown opcodes answer status 5 (unsupported).
@@ -169,7 +168,6 @@ pub mod read {   // typed getters, all `fn f(&Device) -> Result<..>`
     button_function(dev, profile, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
     consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // also at the crate root
 }
-pub mod discover { classify, class_hint, fingerprint(_with), discover(_with), probe_read, DeviceFp }      // read-only sweep
 pub mod synth {  // autoprobe: synthesize a DeviceDef from an unknown Razer pipe
     synthesize(&dyn Transport, &SynthCtx) -> Option<Synthesis>;  SynthCtx::from_info(&HidDeviceInfo);  emit_toml(&Synthesis) -> String;
     adopt_unknown(&Registry) -> Result<Adoption{adopted, skipped}>  // writes devices/auto/razer-<pid>.toml, never clobbers
@@ -251,7 +249,7 @@ pub fn active() -> Option<String>; pub fn set_active(&str) -> Result<()>;   // <
 `Button(u8)` (`FromStr`: decimal/`0x`), `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse, Dpi}`
 (`Display`/`FromStr` text form `ctrl+shift+s`, `mouse:back`, `dpi:cycle`; `is_hardware_verified()` is true only for `Key`),
 `key::{parse_key, format_key, usage_for, name_for}`, `record::{encode, decode, stock, read_record(&Device, profile, Button)}`,
-`BindingSet { binds }` with `bind/unbind/get/len/issues(&DeviceDef)/validate/unverified/diff -> Vec<BindChange>/to_toml/from_toml/
+`BindingSet { binds }` with `bind/get/len/issues(&DeviceDef)/validate/unverified/diff -> Vec<BindChange>/to_toml/from_toml/
 from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/restore_stock(&WriteGate, Store)/capture(&Device, slot)`.
 `ApplyOutcome { written: Vec<Button>, failed: Vec<(Button, anyhow::Error)> }` (errors keep their kind).
 Persisted form: `[[bind]] button = 5, to = "ctrl+s"` (custom serde; `binds` is still the public field).
@@ -261,7 +259,7 @@ UNVERIFIED guesses from the documented category table and are refused by `apply`
 ### profile
 
 `Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }` with `new/is_empty/range_issues/
-device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/plan(&DeviceDef)/apply(&Device, &ApplyOptions) -> ApplyReport{applied,
+device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/apply(&Device, &ApplyOptions) -> ApplyReport{applied,
 skipped, backup}`; `migrate::{parse, render}` (`Loaded {profile, warnings}`); `backup::Backup::{capture, save_in, load, list, restore}`;
 `name_conflict`. `Profile::capture(&Device, name, Store) -> Loaded` reads DPI/stages/polling/brightness/buttons from that plane
 (look is not readable; REFACTOR_PLAN C4). Range limits come from `n2_device::writes::payload` (C3). Apply: ranges fail up front,

@@ -106,12 +106,6 @@ pub fn devices_auto_dir() -> PathBuf {
     devices_dir().join("auto")
 }
 
-/// `<run_root>/bindings`: saved onboard bind sets.
-#[must_use]
-pub fn bindings_dir() -> PathBuf {
-    run_root().join("bindings")
-}
-
 /// `<run_root>/looks`: saved lighting looks and per-key maps.
 #[must_use]
 pub fn looks_dir() -> PathBuf {
@@ -216,7 +210,6 @@ mod tests {
         let r = std::env::temp_dir().join("n2-layout");
         let _p = RunDirPin::to(&r);
         for p in [
-            bindings_dir(),
             looks_dir(),
             backups_dir(),
             devices_dir(),

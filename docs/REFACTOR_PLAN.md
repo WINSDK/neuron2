@@ -165,3 +165,12 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
 - S4: done (deleted, not adopted). `SalvageLoad`, `salvage_field/vec/vec_positional/map` and their
   tests are gone; `bad_path` / `backup_degraded` moved into `n2_fs::atomic` (root re-exports)
   with one test of the slot rules. n2-fs dropped serde, toml and the (unused) anyhow dependency.
+- S5: done, all by deletion (wiring them in would have added CLI surface, e.g. `discover --probe`
+  or `profile apply --dry-run`, while the CLI output is being reworked separately): the
+  `n2_device::discover` module (fingerprint/probe/classify/`DeviceFp`; `PROBE_TX` moved into
+  `synth`), `n2_testkit::{Tape, Recorder, TapePlayer, Event, Rng}` (modules `tape`, `rng`),
+  `Registry::{open_with_command, open_with_capability, open_unit}` (already gone in D10),
+  `Profile::plan` (and its four tests), `n2_fs::paths::bindings_dir`, `BindingSet::unbind`,
+  `record::CATEGORY_OFF`. The CLI `discover` command is unaffected (it never used the module).
+- S6: consciously NOT done, as the plan recommends (no second consumer, no compile-time win).
+- S7: nothing to do by definition (keep n2-wire, n2-transport, n2-testkit, n2-cli).
