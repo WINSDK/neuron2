@@ -8,6 +8,7 @@
 
 use crate::bindings::{Button, DpiStep, MouseButton, Output};
 use anyhow::Result;
+use n2_data::ButtonSlot;
 use n2_device::{ButtonRecord, Device};
 
 pub const CATEGORY_MOUSE: u8 = 0x01;
@@ -70,10 +71,10 @@ pub fn decode(rec: ButtonRecord) -> Option<Output> {
     }
 }
 
-/// Read one button's function from `profile` (0 = direct/volatile, 1..5 onboard). Reads are
-/// ungated; the echoed header is checked by `n2_device::read`.
-pub fn read_record(device: &Device, profile: u8, button: Button) -> Result<ButtonRecord> {
-    n2_device::read::button_function(device, profile, button.0, false)
+/// Read one button's function from `slot`. Reads are ungated; the echoed header is checked by
+/// `n2_device::read`.
+pub fn read_record(device: &Device, slot: ButtonSlot, button: Button) -> Result<ButtonRecord> {
+    n2_device::read::button_function(device, slot, button.0, false)
 }
 
 #[cfg(test)]

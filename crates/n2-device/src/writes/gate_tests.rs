@@ -394,7 +394,10 @@ fn button_writes_go_to_the_direct_profile_and_are_verified() {
         &m.args_sent(2, 0x0C)[0][..10],
         &[0, 0x4B, 0, 2, 2, 0x02, 0x1B, 0, 0, 0]
     );
-    assert_eq!(read::button_function(&d, 0, 0x4B, false).unwrap(), rec);
+    assert_eq!(
+        read::button_function(&d, n2_data::ButtonSlot::Direct, 0x4B, false).unwrap(),
+        rec
+    );
     // not a button this def lists
     let e = g.write_button(0x10, rec, Store::Volatile).unwrap_err();
     assert!(

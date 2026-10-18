@@ -1,7 +1,10 @@
-//! Where a write lands, and the DPI stage model.
+//! Where a write lands ([`Store`]), which button profile a record lives in ([`ButtonSlot`]), and
+//! the DPI stage model.
 
-/// Where a write lands. `Volatile` = NOSTORE (live, reverts on power-cycle); `Persist` = VARSTORE
-/// (flashed to the device's onboard memory - survives with zero software running).
+/// Where a write lands, also called the "plane" in docs and messages. `Volatile` = NOSTORE (live,
+/// reverts on power-cycle); `Persist` = VARSTORE (flashed to the device's onboard memory -
+/// survives with zero software running). Every API that picks a plane takes a `Store` (a
+/// profile's `persist` flag and the CLI's `--volatile` / `--persist` flags map onto it).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Store {
     Volatile,
@@ -33,6 +36,39 @@ impl Store {
     }
 }
 
+/// Which firmware button profile a button-function record is read from: `Direct` (profile 0, the
+/// live, volatile one button writes land in) or `Onboard(1..=5)`. Not a [`Store`]: onboard button
+/// storage is per profile slot, not a varstore byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonSlot {
+    Direct,
+    Onboard(u8),
+}
+
+impl ButtonSlot {
+    /// The highest onboard profile slot.
+    pub const MAX_ONBOARD: u8 = 5;
+
+    /// The profile byte on the wire (`0` direct, `1..=5` onboard).
+    #[must_use]
+    pub fn byte(self) -> u8 {
+        match self {
+            ButtonSlot::Direct => 0,
+            ButtonSlot::Onboard(n) => n,
+        }
+    }
+
+    /// From the wire byte; `None` above [`ButtonSlot::MAX_ONBOARD`].
+    #[must_use]
+    pub fn from_byte(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(ButtonSlot::Direct),
+            1..=Self::MAX_ONBOARD => Some(ButtonSlot::Onboard(b)),
+            _ => None,
+        }
+    }
+}
+
 /// One DPI stage as it sits in the device's stage table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DpiStage {
@@ -61,5 +97,14 @@ mod tests {
         assert_eq!(Store::from_persist(true), Store::Persist);
         assert_eq!(Store::from_persist(false), Store::Volatile);
         assert!(Store::Persist.is_persist() && !Store::Volatile.is_persist());
+    }
+
+    #[test]
+    fn button_slots_round_trip_their_byte() {
+        for b in 0..=5 {
+            assert_eq!(ButtonSlot::from_byte(b).unwrap().byte(), b);
+        }
+        assert_eq!(ButtonSlot::from_byte(0), Some(ButtonSlot::Direct));
+        assert_eq!(ButtonSlot::from_byte(6), None);
     }
 }

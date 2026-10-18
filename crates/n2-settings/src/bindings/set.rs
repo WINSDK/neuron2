@@ -1,7 +1,7 @@
 use crate::bindings::record::{self, decode, encode, read_record};
 use crate::bindings::{Button, Output};
 use anyhow::{Context, Result, bail};
-use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
+use n2_data::{ButtonSlot, Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -326,13 +326,13 @@ impl BindingSet {
         Ok(outcome)
     }
 
-    /// Read every listed button from `profile` (0 = direct). Records this crate cannot express
-    /// (off, macro, other categories) are left out and named in the warnings.
-    pub fn capture(device: &Device, profile: u8) -> Result<(Self, Vec<String>)> {
+    /// Read every listed button from `slot`. Records this crate cannot express (off, macro, other
+    /// categories) are left out and named in the warnings.
+    pub fn capture(device: &Device, slot: ButtonSlot) -> Result<(Self, Vec<String>)> {
         let mut set = BindingSet::default();
         let mut warnings = Vec::new();
         for spec in &device.def.buttons {
-            let rec = read_record(device, profile, Button(spec.id))?;
+            let rec = read_record(device, slot, Button(spec.id))?;
             match decode(rec) {
                 Some(o) => {
                     set.binds.insert(Button(spec.id), o);

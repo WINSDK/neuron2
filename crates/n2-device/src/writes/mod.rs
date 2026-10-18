@@ -34,7 +34,7 @@ use crate::{ButtonRecord, Device, read};
 use anyhow::{Context, Result, bail, ensure};
 use lightwire::LightReport;
 use n2_data::{
-    Capability, CommandSpec, DpiStage, ErrorKind, LightingProtocol, Rgb, Store, Subject,
+    ButtonSlot, Capability, CommandSpec, DpiStage, ErrorKind, LightingProtocol, Rgb, Store, Subject,
 };
 use n2_wire::hex::to_hex_spaced;
 use n2_wire::ledger::{self, Op};
@@ -59,8 +59,6 @@ pub fn writes_paused() -> bool {
 /// volatile direct profile 0, so a "persisted" button write currently lands volatile (known issue,
 /// see docs/REFACTOR_PLAN.md).
 const BUTTON_PERSIST_PROVEN: bool = true;
-/// The volatile "direct" button profile.
-const DIRECT_PROFILE: u8 = 0;
 
 /// The planes a write must land on, in order: volatile always first, persist only when asked.
 fn planes(store: Store) -> &'static [Store] {
@@ -428,11 +426,11 @@ impl<'a> WriteGate<'a> {
         );
         self.begin()?;
         let mut args = [0u8; 10];
-        args[..3].copy_from_slice(&[DIRECT_PROFILE, button, 0x00]);
+        args[..3].copy_from_slice(&[ButtonSlot::Direct.byte(), button, 0x00]);
         args[3..].copy_from_slice(&record.0);
         self.send(ledger::BUTTON_FUNCTION_SET, &args)
             .with_context(|| format!("button {button:#04x} write (0x02/0x0C) was not accepted"))?;
-        let got = read::button_function(self.device, DIRECT_PROFILE, button, false)
+        let got = read::button_function(self.device, ButtonSlot::Direct, button, false)
             .context("button read-back (0x02/0x8C) failed")?;
         ensure!(got == record, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on button {button:#04x}: wrote {:02x?} but device reports {:02x?}; write NOT trusted", record.0, got.0)));
         Ok(())

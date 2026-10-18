@@ -26,11 +26,11 @@ pub struct Look {
 /// What [`Look::apply`] actually did.
 #[derive(Debug, PartialEq)]
 pub struct Applied {
-    /// Whether the look now also lives in the device's onboard memory. `false` when persistence was
-    /// requested but the device or look kind cannot persist (legacy boards have no lighting
-    /// storage; per-key maps are never persisted): the look is live but will not survive a power
-    /// cycle.
-    pub persisted: bool,
+    /// The plane the look ended on. `Persist` only for a pure colour on a matrix-era device that
+    /// was asked to persist; `Volatile` when persistence was not asked for or the device or look
+    /// kind cannot persist (legacy boards have no lighting storage; per-key maps are never
+    /// persisted): the look is live but will not survive a power cycle.
+    pub store: Store,
 }
 
 impl Look {
@@ -126,7 +126,7 @@ impl Look {
 
     /// Apply through the write gate. A pure colour uses the native static effect; a per-key map
     /// paints a custom frame. `store == Persist` is honoured where the hardware can (see
-    /// [`Applied::persisted`]); otherwise the look is applied volatile and says so.
+    /// [`Applied::store`]); otherwise the look is applied volatile and says so.
     pub fn apply(&self, gate: &WriteGate<'_>, store: Store) -> Result<Applied> {
         self.validate(gate.device())?;
         let Some(l) = gate.device().def.lighting.as_ref() else {
@@ -138,7 +138,9 @@ impl Look {
             (true, Some(colour)) => gate.set_static_colour(colour, plane)?,
             _ => gate.write_frame(&self.frame(l)?)?,
         }
-        Ok(Applied { persisted: persist })
+        Ok(Applied {
+            store: Store::from_persist(persist),
+        })
     }
 }
 
@@ -349,7 +351,12 @@ mod tests {
         let r = Look::solid("red", Rgb::new(255, 0, 0))
             .apply(&gate, Store::Volatile)
             .unwrap();
-        assert_eq!(r, Applied { persisted: false });
+        assert_eq!(
+            r,
+            Applied {
+                store: Store::Volatile
+            }
+        );
         assert_eq!(
             &m.args_sent(0x0F, 2)[0][..9],
             &[0, 4, 1, 0, 0, 1, 255, 0, 0]
@@ -369,7 +376,7 @@ mod tests {
         let r = Look::solid("red", Rgb::new(255, 0, 0))
             .apply(&gate, Store::Persist)
             .unwrap();
-        assert!(r.persisted);
+        assert_eq!(r.store, Store::Persist);
         assert_eq!(m.args_sent(0x0F, 2).len(), 2);
 
         // a per-key map is never flashed: applied live, reported as such
@@ -380,7 +387,7 @@ mod tests {
         let r = zones
             .apply(&WriteGate::new(&d2).unwrap(), Store::Persist)
             .unwrap();
-        assert!(!r.persisted);
+        assert_eq!(r.store, Store::Volatile);
         assert_eq!(
             &m2.args_sent(0x0F, 3)[0][5..11],
             &[0, 0, 255, 0, 0, 0],
@@ -393,7 +400,7 @@ mod tests {
         let r = Look::solid("w", Rgb::WHITE)
             .apply(&WriteGate::new(&wd).unwrap(), Store::Persist)
             .unwrap();
-        assert!(!r.persisted);
+        assert_eq!(r.store, Store::Volatile);
         assert_eq!(w.args_sent(3, 0x0A).len(), 1, "applied once, volatile");
     }
 

@@ -24,4 +24,4 @@ pub use def::{
     LightingProtocol, Mode,
 };
 pub use error::{ErrorKind, KindError, Subject, kind_of};
-pub use store::{DpiStage, Store};
+pub use store::{ButtonSlot, DpiStage, Store};

@@ -191,3 +191,15 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   went through) and the CLI uses it instead of re-reading (`polling_after_write` is gone); the
   `battery` and `polling` read policies moved to `n2_device::read::{battery, polling_rate}`;
   n2-cli `reading.rs` (otherwise re-exports) was deleted and the commands call `n2_device::read`.
+- D2: partly done. Done: `Store` is documented as THE plane type ("plane" in messages means a
+  `Store`); `Applied { persisted: bool }` became `Applied { store: Store }`; `Profile::store()`
+  maps the file's `persist` bool (kept as a bool: file format unchanged); button profiles are a
+  separate type, `n2_data::ButtonSlot::{Direct, Onboard(1..=5)}`, used by every READ path
+  (`read::button_function`, `bindings::read_record`, `BindingSet::capture`, `Backup::capture`;
+  `Backup.slot` stays a number in the file; `bind list --slot N` is converted and validated);
+  the gate's private `DIRECT_PROFILE` is `ButtonSlot::Direct`. NOT done, because both are C1:
+  `WriteGate::write_button` still takes a `Store` (what `Persist` should mean for a button is the
+  open C1 decision), and the CLI convention stays split - `bind set/clear` default to the live
+  profile with `--persist` while every other write defaults to onboard with `--volatile`; flipping
+  bind to "default onboard" would make every bind report a persist C1 does not deliver. Both are
+  documented in docs/CLI.md (Writes, bind, Known limits).

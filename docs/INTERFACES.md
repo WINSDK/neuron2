@@ -48,7 +48,8 @@ kind survives a bulk write.
 ## n2-data (implemented; pure models, serde only)
 
 `Capability` (14 variants, `ALL`, `required_commands()`, `requires_lighting()`, `label()`),
-`Store { Volatile, Persist }` (`byte()`, `from_persist`, `is_persist`), `DpiStage { x, y }`
+`Store { Volatile, Persist }` (`byte()`, `from_persist`, `is_persist`; "plane" in docs), `ButtonSlot { Direct, Onboard(1..=5) }`
+(`byte()`, `from_byte`; the button-function profile a record is READ from, D2), `DpiStage { x, y }`
 (`symmetric`), `Rgb` (`new/scale/from_hex/to_hex`, `BLACK/WHITE`), and the device definition model
 deserialized from `devices/*.toml`: `DeviceDef`, `CommandSpec`, `Mode`, `ControlInterface`,
 `DefOrigin`, `Custody`, `ButtonSpec`, `LightingDef`, `LightingProtocol`.
@@ -171,7 +172,7 @@ pub mod read {   // typed getters, all `fn f(&Device) -> Result<..>`
     firmware, serial, battery_percent, charging, battery -> (pct, charging), device_mode, dpi, dpi_in(dev, Store),
     dpi_stages(dev, Store) -> DpiTable{active, stages} (04/86 only), polling_rate (hi-res, else legacy), brightness_percent_in(dev, Store),
     polling_hz, polling_hz_hires -> Option<u32>, brightness_percent, storage -> Storage, button_table -> Vec<u8>,
-    button_function(dev, profile, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
+    button_function(dev, ButtonSlot, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
     consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // also at the crate root
 }
 pub mod synth {  // autoprobe: synthesize a DeviceDef from an unknown Razer pipe
@@ -228,12 +229,12 @@ One crate for "saved, user-meaningful settings and their file stores". Modules `
 pub struct Look { pub name: String, pub colour: Option<Rgb>, pub keys: BTreeMap<u16, Rgb> }   // serde: "#rrggbb" strings, keys as "12"
 impl Look { fn solid(name, Rgb); fn named(name); fn is_empty(); fn set_key(index, Rgb); fn set_named(&KeyLayout, "W", Rgb) -> Result<()>;
             fn frame(&LightingDef) -> Result<Vec<Rgb>>; fn validate(&Device) -> Result<()>; fn can_persist_on(&LightingDef) -> bool;
-            fn apply(&WriteGate, Store) -> Result<Applied{persisted: bool}> }   // flat colour => static effect; keys => custom frame
+            fn apply(&WriteGate, Store) -> Result<Applied{store: Store}> }   // flat colour => static effect; keys => custom frame
 pub struct KeyLayout { name, rows, cols, keys, aliases }   // layouts/*.toml via include_str!; ::all(), ::for_dims(r,c), ::for_lighting(&LightingDef),
                                                           // .cell(name), .led_index(name), .key_names(), .key_at(index)
 ```
 `Look::apply` with `Store::Persist` persists only a pure colour on a matrix-era device; otherwise it applies live and returns
-`persisted: false` (never an error).
+`store: Volatile` (never an error).
 
 ### store (one pattern, REFACTOR_PLAN D3)
 
@@ -255,9 +256,9 @@ pub fn active() -> Option<String>; pub fn set_active(&str) -> Result<()>;   // <
 
 `Button(u8)` (`FromStr`: decimal/`0x`), `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse, Dpi}`
 (`Display`/`FromStr` text form `ctrl+shift+s`, `mouse:back`, `dpi:cycle`; `is_hardware_verified()` is true only for `Key`),
-`key::{parse_key, format_key, usage_for, name_for}`, `record::{encode, decode, stock, read_record(&Device, profile, Button)}`,
+`key::{parse_key, format_key, usage_for, name_for}`, `record::{encode, decode, stock, read_record(&Device, ButtonSlot, Button)}`,
 `BindingSet { binds }` with `bind/get/len/issues(&DeviceDef)/validate/unverified/diff -> Vec<BindChange>/to_toml/from_toml/
-from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/restore_stock(&WriteGate, Store)/capture(&Device, slot)`.
+from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/restore_stock(&WriteGate, Store)/capture(&Device, ButtonSlot)`.
 `ApplyOutcome { written: Vec<Button>, failed: Vec<(Button, anyhow::Error)> }` (errors keep their kind).
 Persisted form: `[[bind]] button = 5, to = "ctrl+s"` (custom serde; `binds` is still the public field).
 Record layout: keyboard `[02,02,mods,usage]` is hardware-confirmed; mouse `[01,01,n]` and DPI `[06,01,n]` (up 1, down 2, cycle 6) are
@@ -265,7 +266,7 @@ UNVERIFIED guesses from the documented category table and are refused by `apply`
 
 ### profile
 
-`Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }` with `new/is_empty/range_issues/
+`Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }` (`store()` maps `persist` to a `Store`) with `new/is_empty/range_issues/
 device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/apply(&Device, &ApplyOptions) -> ApplyReport{applied,
 skipped, backup}`; `migrate::{parse, render}` (`Loaded {profile, warnings}`); `backup::Backup::{capture, save_in, load, list, restore}`;
 `name_conflict`. `Profile::capture(&Device, name, Store) -> Loaded` reads DPI/stages/polling/brightness/buttons from that plane

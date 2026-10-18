@@ -173,11 +173,11 @@ fn apply(ctx: &Ctx<'_>, look: &Look, volatile: bool) -> Result<Out> {
     let mut text = format!("light -> {}", look_text(look));
     if volatile {
         text.push_str(" (session only)");
-    } else if !applied.persisted {
+    } else if !applied.store.is_persist() {
         text.push_str(" (session only: this device or look cannot be stored onboard)");
     }
     Ok(Out::new(
-        json!({ "applied": look_json(look), "persist": applied.persisted, "requested_persist": want.is_persist() }),
+        json!({ "applied": look_json(look), "persist": applied.store.is_persist(), "requested_persist": want.is_persist() }),
         text,
     ))
 }

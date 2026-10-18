@@ -1,6 +1,6 @@
 use crate::Look;
 use crate::bindings::BindingSet;
-use n2_data::{Capability, DeviceDef};
+use n2_data::{Capability, DeviceDef, Store};
 use n2_device::writes::payload::{
     DPI_MAX, DPI_MIN, HIRES_POLLING_HZ as POLLING_RATES, MAX_DPI_STAGES,
 };
@@ -35,6 +35,12 @@ impl Profile {
             name: name.into(),
             ..Profile::default()
         }
+    }
+
+    /// The plane the profile writes to (its `persist` flag, which stays a bool in the file).
+    #[must_use]
+    pub fn store(&self) -> Store {
+        Store::from_persist(self.persist)
     }
 
     /// True if the profile sets nothing (a useful guard before save).

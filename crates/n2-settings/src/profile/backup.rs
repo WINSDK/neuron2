@@ -4,7 +4,7 @@
 
 use crate::bindings::{ApplyOutcome, Button, read_record};
 use anyhow::{Context, Result, bail};
-use n2_data::Store;
+use n2_data::{ButtonSlot, Store};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_wire::hex::{from_hex, to_hex};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,8 @@ pub struct Backup {
     pub pid: u16,
     /// Seconds since the Unix epoch.
     pub unix_time: u64,
-    /// Which profile slot was read (0 = direct/volatile, 1..5 onboard).
+    /// Which profile slot was read (0 = direct/volatile, 1..5 onboard): `ButtonSlot::byte`, kept
+    /// as the number in the file.
     pub slot: u8,
     pub buttons: Vec<BackupButton>,
 }
@@ -43,7 +44,7 @@ pub fn now_unix() -> u64 {
 impl Backup {
     /// Read every button the definition lists from `slot`. Fails on the first unreadable button:
     /// a partial backup would be worse than none.
-    pub fn capture(device: &Device, slot: u8, unix_time: u64) -> Result<Backup> {
+    pub fn capture(device: &Device, slot: ButtonSlot, unix_time: u64) -> Result<Backup> {
         let mut buttons = Vec::new();
         for spec in &device.def.buttons {
             let rec = read_record(device, slot, Button(spec.id))
@@ -63,7 +64,7 @@ impl Backup {
             device: device.def.name.clone(),
             pid: device.pid,
             unix_time,
-            slot,
+            slot: slot.byte(),
             buttons,
         })
     }

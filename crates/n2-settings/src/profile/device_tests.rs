@@ -7,7 +7,7 @@ use crate::Look;
 use crate::bindings::{BindingSet, Button, read_record};
 use crate::profile::backup::Backup;
 use crate::profile::{ApplyOptions, Profile};
-use n2_data::{Rgb, Store};
+use n2_data::{ButtonSlot, Rgb, Store};
 use n2_device::{Device, PollPolicy, builtin_def, read};
 use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
@@ -245,7 +245,10 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     let r = p.apply(&d, &opts).unwrap();
     assert!(r.is_complete(), "{r}");
     let path = r.backup.unwrap();
-    assert_ne!(read_record(&d, 0, Button(0x40)).unwrap(), before);
+    assert_ne!(
+        read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
+        before
+    );
 
     let bk = Backup::load(&path).unwrap();
     assert_eq!(bk.pid, 0xA7);
@@ -254,7 +257,10 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
         .restore(&WriteGate::new(&d).unwrap(), Store::Volatile)
         .unwrap();
     assert!(out.is_clean(), "{out:?}");
-    assert_eq!(read_record(&d, 0, Button(0x40)).unwrap(), before);
+    assert_eq!(
+        read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
+        before
+    );
 }
 
 #[test]

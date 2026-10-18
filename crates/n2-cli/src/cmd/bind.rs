@@ -5,7 +5,7 @@ use crate::cli::BindCmd;
 use crate::out::{Out, add_line, pid_hex, table};
 use crate::spec;
 use anyhow::{Result, bail};
-use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
+use n2_data::{ButtonSlot, Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_device::{Intent, Need};
 use n2_settings::bindings::{BindingSet, Button, decode, encode, read_record, record};
@@ -64,6 +64,11 @@ fn stock_usage(def: &DeviceDef, button: Button) -> Result<u8> {
 }
 
 fn list(ctx: &Ctx<'_>, slot: u8) -> Result<Out> {
+    let Some(which) = ButtonSlot::from_byte(slot) else {
+        bail!(ErrorKind::BadInput(Subject::Button).error(format!(
+            "profile slot {slot} does not exist (0 is the live profile, 1 to 5 the onboard ones)"
+        )));
+    };
     let d = ctx
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::ButtonFunction), Intent::Read)?;
@@ -71,7 +76,7 @@ fn list(ctx: &Ctx<'_>, slot: u8) -> Result<Out> {
     let mut cells: Vec<Vec<String>> = Vec::new();
     for b in &d.def.buttons {
         let stock = spec::key_name(b.stock_usage);
-        match read_record(&d, slot, Button(b.id)) {
+        match read_record(&d, which, Button(b.id)) {
             Ok(rec) => {
                 let factory = rec == record::stock(b.stock_usage);
                 rows.push(json!({
@@ -131,7 +136,7 @@ fn set(
         return Err(why.context(format!("button {b} was not written")));
     }
     let want = encode(out);
-    let ok = read_record(&d, 0, button)? == want;
+    let ok = read_record(&d, ButtonSlot::Direct, button)? == want;
     let desc = spec::describe_output(out);
     Ok(Out::new(
         json!({ "button": button.0, "bind": desc, "record": to_hex(&want.0), "persist": persist, "verified": ok }),
@@ -149,7 +154,7 @@ fn clear(ctx: &Ctx<'_>, button: Button, persist: bool) -> Result<Out> {
     let rec = record::stock(usage);
     let gate = WriteGate::new(&d)?;
     gate.write_button(button.0, rec, Store::from_persist(persist))?;
-    let ok = read_record(&d, 0, button)? == rec;
+    let ok = read_record(&d, ButtonSlot::Direct, button)? == rec;
     let name = spec::key_name(usage);
     Ok(Out::new(
         json!({ "button": button.0, "bind": null, "factory": name, "persist": persist, "verified": ok }),
@@ -183,10 +188,10 @@ fn clear_all(ctx: &Ctx<'_>, persist: bool) -> Result<Out> {
 }
 
 fn all_factory(d: &Device) -> bool {
-    d.def
-        .buttons
-        .iter()
-        .all(|b| read_record(d, 0, Button(b.id)).is_ok_and(|r| r == record::stock(b.stock_usage)))
+    d.def.buttons.iter().all(|b| {
+        read_record(d, ButtonSlot::Direct, Button(b.id))
+            .is_ok_and(|r| r == record::stock(b.stock_usage))
+    })
 }
 
 #[cfg(test)]

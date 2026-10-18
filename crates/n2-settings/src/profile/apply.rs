@@ -1,7 +1,7 @@
 use crate::profile::Profile;
 use crate::profile::backup::{Backup, now_unix};
 use anyhow::{Result, bail};
-use n2_data::{DpiStage, ErrorKind, Store, Subject};
+use n2_data::{ButtonSlot, DpiStage, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
 use std::fmt;
 use std::path::PathBuf;
@@ -73,7 +73,7 @@ impl Profile {
             )));
         }
         let gate = WriteGate::new(device)?;
-        let store = Store::from_persist(self.persist);
+        let store = self.store();
         let gaps = self.device_gaps(&device.def);
         let gap_fields: Vec<&str> = gaps.iter().map(|(f, _)| *f).collect();
         let mut r = ApplyReport::default();
@@ -134,7 +134,7 @@ impl Profile {
                     "per-key look"
                 };
                 let mut s = format!("{what} {}", crate::profile::model::look_text(l));
-                if store.is_persist() && !got.persisted {
+                if store.is_persist() && !got.store.is_persist() {
                     s.push_str(" (live only; this look cannot be persisted on this device)");
                 }
                 s
@@ -160,7 +160,8 @@ impl Profile {
         r: &mut ApplyReport,
     ) {
         if let Some(dir) = &opts.backup_dir {
-            let saved = Backup::capture(gate.device(), 0, now_unix()).and_then(|b| b.save_in(dir));
+            let saved = Backup::capture(gate.device(), ButtonSlot::Direct, now_unix())
+                .and_then(|b| b.save_in(dir));
             match saved {
                 Ok(p) => r.backup = Some(p),
                 Err(e) => {

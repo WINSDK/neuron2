@@ -6,7 +6,7 @@ use crate::cli::ProfileCmd;
 use crate::out::{Out, add_line, pid_hex};
 use crate::tips::nearest;
 use anyhow::{Context, Result, bail};
-use n2_data::{Capability, ErrorKind, Store, Subject};
+use n2_data::{ButtonSlot, Capability, ErrorKind, Store, Subject};
 use n2_device::Device;
 use n2_device::{Intent, Need};
 use n2_settings::{
@@ -237,7 +237,7 @@ fn diff(ctx: &Ctx<'_>, a: &str, b: Option<&str>) -> Result<Out> {
         Some(n) => (load(n)?.0, n),
         // Compare against the plane the profile targets.
         None => (
-            capture(&one_device(ctx)?, "device", Store::from_persist(pa.persist)).0,
+            capture(&one_device(ctx)?, "device", pa.store()).0,
             "the device",
         ),
     };
@@ -287,7 +287,7 @@ fn backup(ctx: &Ctx<'_>) -> Result<Out> {
         let buttons_path = if d.def.buttons.is_empty() {
             None
         } else {
-            Some(Backup::capture(&d, 0, now)?.save_in(&dir)?)
+            Some(Backup::capture(&d, ButtonSlot::Direct, now)?.save_in(&dir)?)
         };
         lines.push(format!(
             "{}: settings -> {}",

@@ -4,7 +4,7 @@
 
 use crate::bindings::record::{encode, read_record, stock};
 use crate::bindings::{BindingSet, Button, DpiStep, MouseButton, Output};
-use n2_data::{ErrorKind, Store, kind_of};
+use n2_data::{ButtonSlot, ErrorKind, Store, kind_of};
 use n2_device::{Device, PollPolicy, builtin_def};
 use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
@@ -49,15 +49,15 @@ fn apply_writes_and_verifies_each_bind() {
     assert_eq!(&sent[0][..10], &[0, 0x40, 0, 2, 2, 3, 0x16, 0, 0, 0]);
     assert_eq!(&sent[1][..10], &[0, 0x41, 0, 2, 2, 0, 0x68, 0, 0, 0]);
     assert_eq!(
-        read_record(&d, 0, Button(0x40)).unwrap(),
+        read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
         encode("ctrl+shift+s".parse().unwrap())
     );
     assert_eq!(
-        read_record(&d, 0, Button(0x41)).unwrap(),
+        read_record(&d, ButtonSlot::Direct, Button(0x41)).unwrap(),
         encode("f13".parse().unwrap())
     );
     assert_eq!(
-        read_record(&d, 0, Button(0x42)).unwrap(),
+        read_record(&d, ButtonSlot::Direct, Button(0x42)).unwrap(),
         stock(0x20),
         "an unbound neighbour is untouched"
     );
@@ -170,7 +170,7 @@ fn restore_stock_undoes_earlier_binds() {
     );
     for spec in &d.def.buttons {
         assert_eq!(
-            read_record(&d, 0, Button(spec.id)).unwrap(),
+            read_record(&d, ButtonSlot::Direct, Button(spec.id)).unwrap(),
             stock(spec.stock_usage),
             "button {}",
             spec.id
@@ -186,7 +186,7 @@ fn capture_reads_every_button_back() {
     let set = set_of(&[(0x40, "alt+f4"), (0x45, "ctrl+c")]);
     set.apply(&WriteGate::new(&d).unwrap(), Store::Volatile, false)
         .unwrap();
-    let (got, warnings) = BindingSet::capture(&d, 0).unwrap();
+    let (got, warnings) = BindingSet::capture(&d, ButtonSlot::Direct).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(got.len(), d.def.buttons.len(), "one bind per listed button");
     assert_eq!(got.get(Button(0x40)), set.get(Button(0x40)));
@@ -212,7 +212,7 @@ fn capture_names_records_it_cannot_model() {
     let mut def = builtin_def("naga").unwrap();
     def.buttons.truncate(1);
     let d = Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
-    let (got, warnings) = BindingSet::capture(&d, 0).unwrap();
+    let (got, warnings) = BindingSet::capture(&d, ButtonSlot::Direct).unwrap();
     assert!(got.is_empty());
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("unmodelled"), "{warnings:?}");

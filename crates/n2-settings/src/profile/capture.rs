@@ -1,6 +1,6 @@
 use crate::bindings::BindingSet;
 use crate::profile::{Loaded, Profile};
-use n2_data::{Capability, Store};
+use n2_data::{ButtonSlot, Capability, Store};
 use n2_device::{Device, read};
 
 fn warn(w: &mut Vec<String>, what: &str, e: &anyhow::Error) {
@@ -62,7 +62,7 @@ impl Profile {
             }
         }
         if def.supports(Capability::ButtonFunction) && !def.buttons.is_empty() {
-            match BindingSet::capture(device, 0) {
+            match BindingSet::capture(device, ButtonSlot::Direct) {
                 Ok((set, notes)) => {
                     w.extend(notes);
                     p.bindings = Some(set);

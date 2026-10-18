@@ -4,7 +4,7 @@
 
 use crate::Device;
 use anyhow::{Result, bail, ensure};
-use n2_data::{DpiStage, ErrorKind, Store};
+use n2_data::{ButtonSlot, DpiStage, ErrorKind, Store};
 use n2_wire::{ARGS_LEN, ledger};
 
 /// Per-stage record stride in the DPI stage table body: `{stage_id, X_hi, X_lo, Y_hi, Y_lo, 0, 0}`.
@@ -262,14 +262,15 @@ pub fn button_table(dev: &Device) -> Result<Vec<u8>> {
     Ok(a[1..=n].to_vec())
 }
 
-/// Read one button's function from `profile` (0 = the volatile direct profile, 1..5 onboard),
-/// on the HyperShift layer or not. The echoed `[profile, button, shift]` header must match.
+/// Read one button's function from `slot` (the volatile direct profile, or onboard 1..=5), on the
+/// HyperShift layer or not. The echoed `[profile, button, shift]` header must match.
 pub fn button_function(
     dev: &Device,
-    profile: u8,
+    slot: ButtonSlot,
     button: u8,
     hypershift: bool,
 ) -> Result<ButtonRecord> {
+    let profile = slot.byte();
     let op = ledger::BUTTON_FUNCTION_GET;
     let shift = u8::from(hypershift);
     let a = dev.exec_dynamic(op.class, op.id, op.size, &[profile, button, shift])?;
@@ -466,9 +467,9 @@ mod tests {
             (1000, 400, 600, 40, 8)
         );
         assert_eq!(button_table(&d).unwrap(), vec![0x40, 0x41, 0x42]);
-        let r = button_function(&d, 0, 0x40, false).unwrap();
+        let r = button_function(&d, ButtonSlot::Direct, 0x40, false).unwrap();
         assert_eq!(r, ButtonRecord([2, 1, 0, 0x1E, 0, 0, 0]));
-        let e = button_function(&d, 0, 0x41, false).unwrap_err();
+        let e = button_function(&d, ButtonSlot::Direct, 0x41, false).unwrap_err();
         assert!(e.to_string().contains("not the button asked for"), "{e}");
         assert_eq!(
             Storage {
