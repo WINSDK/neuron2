@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 /// `[0x02, 0x1e]` -> `"021e"`: lowercase, no separators (the stored / JSON form).
 #[must_use]
-pub fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut s, b| {
+pub fn to_hex(bytes: impl AsRef<[u8]>) -> String {
+    bytes.as_ref().iter().fold(String::new(), |mut s, b| {
         let _ = write!(s, "{b:02x}");
         s
     })
@@ -13,8 +13,9 @@ pub fn to_hex(bytes: &[u8]) -> String {
 
 /// `[0x02, 0x1e]` -> `"02 1E"`: uppercase, space separated (the form used in diagnostics).
 #[must_use]
-pub fn to_hex_spaced(bytes: &[u8]) -> String {
+pub fn to_hex_spaced(bytes: impl AsRef<[u8]>) -> String {
     bytes
+        .as_ref()
         .iter()
         .map(|b| format!("{b:02X}"))
         .collect::<Vec<_>>()
@@ -47,8 +48,8 @@ mod tests {
     #[test]
     fn round_trips_and_rejects_junk() {
         let b = [0x02, 0x01, 0x00, 0x1e, 0xff];
-        assert_eq!(to_hex(&b), "0201001eff");
-        assert_eq!(to_hex_spaced(&b), "02 01 00 1E FF");
+        assert_eq!(to_hex(b), "0201001eff");
+        assert_eq!(to_hex_spaced(b), "02 01 00 1E FF");
         assert_eq!(from_hex("0201001eFF").unwrap(), b);
         assert_eq!(from_hex("").unwrap(), Vec::<u8>::new());
         for bad in ["0", "zz", "+1", "\u{e9}0", "0 1"] {

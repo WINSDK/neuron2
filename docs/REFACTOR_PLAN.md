@@ -221,3 +221,11 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `ButtonRecord` re-export lines are replaced by the post-S1/S2 API. Crate diagrams in
   Cargo.toml, README.md and INTERFACES.md show the 8-crate graph
   `n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes) -> n2-settings -> n2-cli`.
+- Field access through wrappers (owner question, decided per case): no `Deref` was added anywhere.
+  `ButtonRecord` (a byte record) got `AsRef<[u8]>` and the hex encoders take `impl AsRef<[u8]>`,
+  so `to_hex(&rec.0)` became `to_hex(rec)`. `Look::validate` takes `&DeviceDef` (it only needed
+  the definition; callers and its test no longer build a `Device`). The gate got private
+  `def()` / `lighting()` accessors replacing four `self.device.def.name` chains and three copies
+  of the `.lighting.as_ref().context(..)` lookup. Kept as plain field access, on purpose:
+  `Button.0` (the public id; the device layer and `DeviceDef::button` take a `u8` because they
+  cannot see `Button`), `Op.name` / `def.name` / `spec.id` (a struct's own natural data).

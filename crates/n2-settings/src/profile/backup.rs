@@ -51,7 +51,7 @@ impl Backup {
                 .with_context(|| format!("backing up button {}", spec.id))?;
             buttons.push(BackupButton {
                 id: spec.id,
-                record: to_hex(&rec.0),
+                record: to_hex(rec),
             });
         }
         if buttons.is_empty() {
@@ -174,7 +174,7 @@ mod tests {
                 },
                 BackupButton {
                     id: 6,
-                    record: to_hex(&[2, 2, 3, 0x16, 0, 0, 0]),
+                    record: to_hex([2, 2, 3, 0x16, 0, 0, 0]),
                 },
             ],
         }

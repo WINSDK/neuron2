@@ -37,7 +37,7 @@ pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
 pub fn describe_record(rec: ButtonRecord) -> String {
     match decode(rec) {
         Some(o) => spec::describe_output(o),
-        None => format!("record {}", to_hex(&rec.0)),
+        None => format!("record {}", to_hex(rec)),
     }
 }
 
@@ -82,7 +82,7 @@ fn list(ctx: &Ctx<'_>, slot: u8) -> Result<Out> {
                 rows.push(json!({
                     "id": b.id,
                     "stock": stock,
-                    "record": to_hex(&rec.0),
+                    "record": to_hex(rec),
                     "bind": decode(rec).map(spec::describe_output),
                     "factory": factory,
                 }));
@@ -139,7 +139,7 @@ fn set(
     let ok = read_record(&d, ButtonSlot::Direct, button)? == want;
     let desc = spec::describe_output(out);
     Ok(Out::new(
-        json!({ "button": button.0, "bind": desc, "record": to_hex(&want.0), "persist": persist, "verified": ok }),
+        json!({ "button": button.0, "bind": desc, "record": to_hex(want), "persist": persist, "verified": ok }),
         format!("button {button} -> {desc}  [{}]", verdict(ok)),
     ))
 }

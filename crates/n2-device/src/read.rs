@@ -21,6 +21,13 @@ pub const MAX_DPI_STAGES: usize = (DPI_STAGES_SIZE as usize - 3) / DPI_STAGE_STR
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ButtonRecord(pub [u8; 7]);
 
+/// The record IS its bytes (hex dumps, payload building take it as a byte slice).
+impl AsRef<[u8]> for ButtonRecord {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 /// Firmware version, e.g. `1.02`.
 pub fn firmware(dev: &Device) -> Result<String> {
     let a = dev.run(ledger::FIRMWARE_VERSION.name)?;

@@ -35,7 +35,8 @@ use anyhow::{Context, Result, bail, ensure};
 use lightwire::LightReport;
 use n2_data::ledger::{self, Op};
 use n2_data::{
-    ButtonSlot, Capability, CommandSpec, DpiStage, ErrorKind, LightingProtocol, Rgb, Store, Subject,
+    ButtonSlot, Capability, CommandSpec, DeviceDef, DpiStage, ErrorKind, LightingDef,
+    LightingProtocol, Rgb, Store, Subject,
 };
 use n2_wire::hex::to_hex_spaced;
 use std::cell::Cell;
@@ -111,6 +112,19 @@ impl<'a> WriteGate<'a> {
         self.device
     }
 
+    /// The bound device's definition.
+    fn def(&self) -> &DeviceDef {
+        &self.device.def
+    }
+
+    /// The definition's `[lighting]` block, or an error when it has none.
+    fn lighting(&self) -> Result<&LightingDef> {
+        self.def()
+            .lighting
+            .as_ref()
+            .context("device has no lighting block")
+    }
+
     // ── gate plumbing ─────────────────────────────────────────────────────────────────────────
 
     /// Start of every write: the kill-switch is re-checked (it may have flipped since `new`) and
@@ -127,7 +141,7 @@ impl<'a> WriteGate<'a> {
     /// exist and carry exactly the ledger opcode. A definition names a command only to say the
     /// device has it.
     fn spec(&self, op: &Op) -> Result<&CommandSpec> {
-        let def = &self.device.def;
+        let def = self.def();
         let c = self.named(op.name)?;
         ensure!(
             (c.class, c.id) == (op.class, op.id),
@@ -144,7 +158,7 @@ impl<'a> WriteGate<'a> {
 
     /// The definition's command `name` (no ledger opcode to check: e.g. `lighting_state`).
     fn named(&self, name: &str) -> Result<&CommandSpec> {
-        let def = &self.device.def;
+        let def = self.def();
         def.command(name).with_context(|| {
             ErrorKind::Unsupported.error(format!("device '{}' has no '{name}' command", def.name))
         })
@@ -169,7 +183,7 @@ impl<'a> WriteGate<'a> {
             return Ok(());
         }
         let prior = read::device_mode(self.device).ok();
-        match self.device.def.custody {
+        match self.def().custody {
             n2_data::Custody::Driver if prior != Some(ledger::MODE_DRIVER) => {
                 self.write_mode(ledger::MODE_DRIVER)?;
                 // An unreadable prior mode is taken to be the firmware default.
@@ -287,7 +301,7 @@ impl<'a> WriteGate<'a> {
     /// the legacy divisor; 2000/4000/8000 need the hi-res command. Only exact tiers are accepted
     /// (no silent snapping). Verified by read-back.
     pub fn set_polling_hz(&self, hz: u32) -> Result<u32> {
-        let def = &self.device.def;
+        let def = self.def();
         let legacy = def.supports(Capability::SetPolling) && def.supports(Capability::Polling);
         let hires = def.supports(Capability::SetPolling2) && def.supports(Capability::Polling2);
         let use_legacy = hz <= 1000 && legacy;
@@ -343,7 +357,7 @@ impl<'a> WriteGate<'a> {
     /// verified (`store` does not apply there). Verified by read-back of the exact prefix written.
     pub fn set_brightness(&self, pct: u8, store: Store) -> Result<()> {
         ensure!(pct <= 100, "brightness {pct} is not a percentage (0..=100)");
-        let def = &self.device.def;
+        let def = self.def();
         ensure!(
             def.has_command(ledger::BRIGHTNESS_GET.name),
             "brightness write on '{}' has no read-back getter",
@@ -415,7 +429,7 @@ impl<'a> WriteGate<'a> {
             store == Store::Volatile || BUTTON_PERSIST_PROVEN,
             "persisting a button function to an onboard profile is not hardware-proven; only volatile button writes are supported"
         );
-        let def = &self.device.def;
+        let def = self.def();
         self.require(Capability::ButtonFunction)?;
         ensure!(
             def.button(button).is_some(),
@@ -448,18 +462,11 @@ impl<'a> WriteGate<'a> {
     /// legacy dialect has no onboard storage, so persisting there is refused.
     pub fn set_static_colour(&self, colour: Rgb, store: Store) -> Result<()> {
         self.require(Capability::Lighting)?;
-        let l = self
-            .device
-            .def
-            .lighting
-            .as_ref()
-            .context("device has no lighting block")?;
-        ensure!(store == Store::Volatile || l.protocol == LightingProtocol::Matrix, ErrorKind::Unsupported.error(format!("'{}' has no onboard lighting storage; static colour is volatile-only on this device", self.device.def.name)));
+        let l = self.lighting()?;
+        ensure!(store == Store::Volatile || l.protocol == LightingProtocol::Matrix, ErrorKind::Unsupported.error(format!("'{}' has no onboard lighting storage; static colour is volatile-only on this device", self.def().name)));
         let id = *l.effects.get("static").with_context(|| {
-            ErrorKind::Unsupported.error(format!(
-                "'{}' has no native static effect",
-                self.device.def.name
-            ))
+            ErrorKind::Unsupported
+                .error(format!("'{}' has no native static effect", self.def().name))
         })?;
         self.require_lighting_state()?;
         self.begin()?;
@@ -478,24 +485,17 @@ impl<'a> WriteGate<'a> {
     /// then display it and verify the device switched to the custom-frame effect. Volatile only.
     pub fn write_frame(&self, frame: &[Rgb]) -> Result<()> {
         self.require(Capability::Lighting)?;
-        let l = self
-            .device
-            .def
-            .lighting
-            .as_ref()
-            .context("device has no lighting block")?;
+        let l = self.lighting()?;
         ensure!(
             l.custom_frame.is_some(),
-            ErrorKind::Unsupported.error(format!(
-                "'{}' has no custom-frame command",
-                self.device.def.name
-            ))
+            ErrorKind::Unsupported
+                .error(format!("'{}' has no custom-frame command", self.def().name))
         );
         ensure!(
             frame.len() == l.led_count(),
             "frame has {} colours but '{}' has {} LEDs",
             frame.len(),
-            self.device.def.name,
+            self.def().name,
             l.led_count()
         );
         let rows = lightwire::frame_reports(l, frame);
@@ -536,13 +536,7 @@ impl<'a> WriteGate<'a> {
     /// an all-zero state means nothing is lit (the write no-op'd); any nonzero byte means it did.
     /// The dialect comes from the definition's `[lighting] protocol`, not from the getter's class.
     fn verify_lit(&self, expected_effect: u8) -> Result<()> {
-        let protocol = self
-            .device
-            .def
-            .lighting
-            .as_ref()
-            .map(|l| l.protocol)
-            .context("device has no lighting block")?;
+        let protocol = self.lighting()?.protocol;
         let cmd = self.named("lighting_state")?;
         let got = self
             .device
@@ -561,7 +555,7 @@ impl<'a> WriteGate<'a> {
     /// The device supports `cap`, and every opcode `cap` needs ([`Capability::ops`]) is defined
     /// with exactly the ledger's opcode.
     fn require(&self, cap: Capability) -> Result<()> {
-        let def = &self.device.def;
+        let def = self.def();
         ensure!(
             def.supports(cap),
             ErrorKind::Unsupported.error(format!(

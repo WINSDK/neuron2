@@ -90,7 +90,8 @@ If you need another shared pure type, ask for it in n2-data rather than creating
 `crc(&[u8;91])`, `reply_status(&[u8], class, id) -> Option<Status>` (echo filter),
 `razer_reply_status(&[u8;91], tx, class, id) -> Option<Status>` (validates report id, tx, size, CRC, reserved byte;
 USE THIS for razer replies). The protocol ledger moved to `n2_data::ledger` (REFACTOR_PLAN D6).
-`hex::{to_hex (lowercase, contiguous), to_hex_spaced (uppercase, spaced; diagnostics), from_hex -> Option<Vec<u8>>}`: the one
+`hex::{to_hex (lowercase, contiguous), to_hex_spaced (uppercase, spaced; diagnostics), from_hex -> Option<Vec<u8>>}` (encoders take
+`impl AsRef<[u8]>`; `ButtonRecord: AsRef<[u8]>`): the one
 hex codec (REFACTOR_PLAN D4).
 
 ## n2-transport (implemented)
@@ -231,7 +232,7 @@ One crate for "saved, user-meaningful settings and their file stores". Modules `
 ```rust
 pub struct Look { pub name: String, pub colour: Option<Rgb>, pub keys: BTreeMap<u16, Rgb> }   // serde: "#rrggbb" strings, keys as "12"
 impl Look { fn solid(name, Rgb); fn named(name); fn is_empty(); fn set_key(index, Rgb); fn set_named(&KeyLayout, "W", Rgb) -> Result<()>;
-            fn frame(&LightingDef) -> Result<Vec<Rgb>>; fn validate(&Device) -> Result<()>; fn can_persist_on(&LightingDef) -> bool;
+            fn frame(&LightingDef) -> Result<Vec<Rgb>>; fn validate(&DeviceDef) -> Result<()>; fn can_persist_on(&LightingDef) -> bool;
             fn apply(&WriteGate, Store) -> Result<Applied{store: Store}> }   // flat colour => static effect; keys => custom frame
 pub struct KeyLayout { name, rows, cols, keys, aliases }   // layouts/*.toml via include_str!; ::all(), ::for_dims(r,c), ::for_lighting(&LightingDef),
                                                           // .cell(name), .led_index(name), .key_names(), .key_at(index)

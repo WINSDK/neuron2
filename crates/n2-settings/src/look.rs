@@ -2,8 +2,8 @@
 
 use crate::layout::KeyLayout;
 use anyhow::{Context, Result, bail, ensure};
-use n2_data::{ErrorKind, LightingDef, LightingProtocol, Rgb, Store, Subject};
-use n2_device::{Device, WriteGate};
+use n2_data::{DeviceDef, ErrorKind, LightingDef, LightingProtocol, Rgb, Store, Subject};
+use n2_device::WriteGate;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -89,28 +89,27 @@ impl Look {
     }
 
     /// Check the look against a device before touching it.
-    pub fn validate(&self, device: &Device) -> Result<()> {
+    pub fn validate(&self, def: &DeviceDef) -> Result<()> {
         ensure!(
             !self.is_empty(),
             "look '{}' sets no colour and no keys",
             self.name
         );
-        let l = device
-            .def
+        let l = def
             .lighting
             .as_ref()
-            .with_context(|| format!("'{}' has no lighting", device.def.name))?;
+            .with_context(|| format!("'{}' has no lighting", def.name))?;
         if self.keys.is_empty() {
             ensure!(
                 l.effects.contains_key("static"),
                 "'{}' has no static effect",
-                device.def.name
+                def.name
             );
         } else {
             ensure!(
                 l.custom_frame.is_some(),
                 "'{}' cannot paint per-key maps (no custom-frame command)",
-                device.def.name
+                def.name
             );
             self.frame(l)?;
         }
@@ -128,7 +127,7 @@ impl Look {
     /// paints a custom frame. `store == Persist` is honoured where the hardware can (see
     /// [`Applied::store`]); otherwise the look is applied volatile and says so.
     pub fn apply(&self, gate: &WriteGate<'_>, store: Store) -> Result<Applied> {
-        self.validate(gate.device())?;
+        self.validate(&gate.device().def)?;
         let Some(l) = gate.device().def.lighting.as_ref() else {
             bail!("no lighting block")
         };
@@ -215,7 +214,7 @@ impl Repr {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use n2_device::{PollPolicy, builtin_def};
+    use n2_device::{Device, PollPolicy, builtin_def};
     use n2_testkit::MockDevice;
     use std::sync::Arc;
 
@@ -455,11 +454,9 @@ mod tests {
         // a device with no lighting at all
         let mut def = builtin_def("naga").unwrap();
         def.lighting = None;
-        let bare =
-            Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
         assert!(
             Look::solid("x", Rgb::WHITE)
-                .validate(&bare)
+                .validate(&def)
                 .unwrap_err()
                 .to_string()
                 .contains("no lighting")
