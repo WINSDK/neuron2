@@ -3,7 +3,8 @@
 
 use crate::cli::ProfileCmd;
 use crate::cmd::Ctx;
-use crate::out::{Out, add_line, pid_hex};
+use crate::out::{Out, list_block, pid_hex};
+use crate::table::Table;
 use crate::tips::nearest;
 use anyhow::{Context, Result, bail};
 use n2_data::{ButtonSlot, Capability, ErrorKind, Store, Subject};
@@ -13,10 +14,9 @@ use n2_settings::{
     ApplyOptions, Profile, ProfileEntry, ProfileStore, active, name_conflict,
     profile::backup::Backup, profile::backup::now_unix, profile::migrate, set_active,
 };
-use serde_json::{Value, json};
 
-pub fn run(ctx: &Ctx<'_>, action: ProfileCmd) -> Result<Out> {
-    match action {
+pub fn run(ctx: &Ctx<'_>, action: Option<ProfileCmd>) -> Result<Out> {
+    match action.unwrap_or(ProfileCmd::List) {
         ProfileCmd::List => Ok(list()),
         ProfileCmd::Show { name } => show(&name),
         ProfileCmd::Apply {
@@ -36,45 +36,81 @@ pub fn run(ctx: &Ctx<'_>, action: ProfileCmd) -> Result<Out> {
     }
 }
 
-fn list() -> Out {
+fn store_name(persist: bool) -> &'static str {
+    if persist { "onboard" } else { "session only" }
+}
+
+pub fn list() -> Out {
     let store = ProfileStore::default_dir();
     let act = active();
-    let mut rows = Vec::new();
-    let mut broken = Vec::new();
-    let mut lines = Vec::new();
+    let mut t = Table::new(&[
+        "ACTIVE",
+        "PROFILE",
+        "STORE",
+        "DPI",
+        "STAGES",
+        "POLLING",
+        "BRIGHTNESS",
+        "LOOK",
+        "BINDS",
+    ])
+    .title("profiles")
+    .right(3)
+    .right(6)
+    .right(8)
+    .when_empty("no saved profiles");
+    let dash = || "-".to_string();
+    let mut notes = Vec::new();
     for e in store.entries() {
         match e {
             ProfileEntry::Ok(l) => {
-                let is_active = act.as_deref().is_some_and(|a| {
-                    ProfileStore::file_key(a) == ProfileStore::file_key(&l.profile.name)
-                });
-                lines.push(format!(
-                    "{} {}  {}",
-                    if is_active { "*" } else { " " },
-                    l.profile.name,
-                    l.profile.summary()
-                ));
-                rows.push(json!({
-                    "name": l.profile.name,
-                    "summary": l.profile.summary(),
-                    "persist": l.profile.persist,
-                    "active": is_active,
-                    "warnings": l.warnings,
-                }));
+                let p = &l.profile;
+                let is_active = act
+                    .as_deref()
+                    .is_some_and(|a| ProfileStore::file_key(a) == ProfileStore::file_key(&p.name));
+                t.push([
+                    if is_active { "*" } else { "" }.to_string(),
+                    p.name.clone(),
+                    store_name(p.persist).to_string(),
+                    p.dpi.map_or_else(dash, |d| d.to_string()),
+                    if p.dpi_stages.is_empty() {
+                        dash()
+                    } else {
+                        p.dpi_stages
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    },
+                    p.polling_hz.map_or_else(dash, |h| format!("{h} Hz")),
+                    p.brightness.map_or_else(dash, |b| format!("{b}%")),
+                    p.look
+                        .as_ref()
+                        .map_or_else(dash, |l| match (l.colour, l.keys.len()) {
+                            (Some(c), 0) => c.to_hex(),
+                            (Some(c), n) => format!("{} + {n} keys", c.to_hex()),
+                            (None, n) => format!("{n} keys"),
+                        }),
+                    p.bindings
+                        .as_ref()
+                        .map_or(0, n2_settings::BindingSet::len)
+                        .to_string(),
+                ]);
+                for w in &l.warnings {
+                    notes.push(format!("{}: {w}", p.name));
+                }
             }
             ProfileEntry::Broken { name, why } => {
-                lines.push(format!("  {name}  (unreadable: {why})"));
-                broken.push(json!({ "name": name, "error": why }));
+                let mut row = vec![String::new(), name.clone(), "unreadable".to_string()];
+                row.resize(9, dash());
+                t.push(row);
+                notes.push(format!("{name}: unreadable: {why}"));
             }
         }
     }
-    if lines.is_empty() {
-        lines.push("no saved profiles".to_string());
-    }
-    Out::new(
-        json!({ "profiles": rows, "unreadable": broken, "active": act }),
-        lines.join("\n"),
-    )
+    let mut out = Out::one(t);
+    out.notes("profile notes", &notes);
+    out
 }
 
 fn load(name: &str) -> Result<(Profile, Vec<String>)> {
@@ -94,17 +130,43 @@ fn load(name: &str) -> Result<(Profile, Vec<String>)> {
     }
 }
 
+/// `a.b.c = value` rows of a TOML table, depth first.
+fn flatten(prefix: &str, table: &toml::Table, rows: &mut Vec<(String, String)>) {
+    for (k, v) in table {
+        let key = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        match v {
+            toml::Value::Table(t) => flatten(&key, t, rows),
+            toml::Value::String(text) => rows.push((key, text.clone())),
+            other => rows.push((key, other.to_string())),
+        }
+    }
+}
+
 fn show(name: &str) -> Result<Out> {
     let (p, warnings) = load(name)?;
-    let toml = migrate::render(&p)?;
-    let mut text = toml.trim_end().to_string();
-    for w in &warnings {
-        add_line(&mut text, &format!("warning: {w}"));
+    let text = migrate::render(&p)?;
+    let mut t = Table::fields(format!("profile {}", p.name));
+    match toml::from_str::<toml::Table>(&text) {
+        Ok(doc) => {
+            let mut rows = Vec::new();
+            flatten("", &doc, &mut rows);
+            for (k, v) in rows {
+                t.push([k, v]);
+            }
+        }
+        Err(_) => {
+            for l in text.trim_end().lines() {
+                t.push([String::new(), l.to_string()]);
+            }
+        }
     }
-    Ok(Out::new(
-        json!({ "profile": serde_json::to_value(&p).context("rendering the profile")?, "summary": p.summary(), "warnings": warnings }),
-        text,
-    ))
+    let mut out = Out::one(t);
+    out.notes("profile warnings", &warnings);
+    Ok(out)
 }
 
 /// Every capability: a profile may touch any of them, so any device that can do something fits.
@@ -137,38 +199,38 @@ fn apply(
     if !report.applied.is_empty() {
         let _ = set_active(&p.name);
     }
-    let mut lines = vec![format!(
-        "{} -> {} ({})",
+    let mut t = Table::new(&["RESULT", "DETAIL"]).title(format!(
+        "profile {} -> {} ({})",
         p.name,
         d.def.name,
-        if p.persist { "onboard" } else { "session only" }
-    )];
-    lines.push(report.to_string());
+        store_name(p.persist)
+    ));
+    for a in &report.applied {
+        t.push(["applied", a.as_str()]);
+    }
+    for (field, why) in &report.skipped {
+        t.push(["skipped".to_string(), format!("{field}: {why}")]);
+    }
+    if report.applied.is_empty() && report.skipped.is_empty() {
+        t.push(["nothing", "nothing to apply"]);
+    }
     if let Some(b) = &report.backup {
-        lines.push(format!("button table backed up to {}", b.display()));
+        t.push([
+            "backup".to_string(),
+            format!("button table backed up to {}", b.display()),
+        ]);
     }
-    for w in &warnings {
-        lines.push(format!("warning: {w}"));
-    }
-    let skipped: Vec<Value> = report
-        .skipped
-        .iter()
-        .map(|(f, why)| json!({ "field": f, "reason": why }))
-        .collect();
-    Ok(Out::new(
-        json!({
-            "profile": p.name,
-            "device": d.def.name,
-            "pid": pid_hex(d.pid),
-            "persist": p.persist,
-            "applied": report.applied,
-            "skipped": skipped,
-            "backup": report.backup.as_ref().map(|b| b.display().to_string()),
-            "complete": report.is_complete(),
-            "warnings": warnings,
-        }),
-        lines.join("\n"),
-    ))
+    t.push([
+        "complete".to_string(),
+        if report.is_complete() {
+            "yes".to_string()
+        } else {
+            format!("no: {} skipped", report.skipped.len())
+        },
+    ]);
+    let mut out = Out::one(t);
+    out.notes("profile warnings", &warnings);
+    Ok(out)
 }
 
 /// Read the device's settings on `store`'s plane into a profile (n2-settings owns what is
@@ -206,29 +268,36 @@ fn save(ctx: &Ctx<'_>, name: &str, look: Option<&str>, persist: bool) -> Result<
     if replaced {
         notes.push(format!("replaced the existing profile '{name}'"));
     }
-    let mut lines = vec![
-        format!(
-            "saved profile '{name}' from {} -> {}",
-            d.def.name,
-            path.display()
-        ),
-        format!("  {}", p.summary()),
-    ];
-    for n in &notes {
-        lines.push(format!("note: {n}"));
-    }
-    Ok(Out::new(
-        json!({ "saved": name, "path": path.display().to_string(), "summary": p.summary(), "notes": notes, "replaced": replaced }),
-        lines.join("\n"),
-    ))
+    let mut t = Table::fields("saved profile");
+    t.push(["profile".to_string(), name.to_string()]);
+    t.push(["device".to_string(), d.def.name]);
+    t.push([
+        "store".to_string(),
+        if persist {
+            "captured onboard"
+        } else {
+            "captured live session"
+        }
+        .to_string(),
+    ]);
+    let summary = p.summary();
+    let parts: Vec<&str> = summary.split(", ").collect();
+    t.push(["summary".to_string(), list_block(&parts, 44)]);
+    t.push(["path".to_string(), path.display().to_string()]);
+    t.push([
+        "replaced".to_string(),
+        if replaced { "yes" } else { "no" }.to_string(),
+    ]);
+    let mut out = Out::one(t);
+    out.notes("notes", &notes);
+    Ok(out)
 }
 
 fn delete(name: &str) -> Result<Out> {
     Profile::delete(name)?;
-    Ok(Out::new(
-        json!({ "deleted": name }),
-        format!("deleted profile '{name}'"),
-    ))
+    let mut t = Table::new(&["PROFILE", "RESULT"]).title("delete profile");
+    t.push([name, "deleted"]);
+    Ok(Out::one(t))
 }
 
 fn diff(ctx: &Ctx<'_>, a: &str, b: Option<&str>) -> Result<Out> {
@@ -242,23 +311,19 @@ fn diff(ctx: &Ctx<'_>, a: &str, b: Option<&str>) -> Result<Out> {
         ),
     };
     let changes = pa.diff(&pb);
-    let rows: Vec<Value> = changes
-        .iter()
-        .map(|c| json!({ "field": c.field, "from": c.from, "to": c.to }))
-        .collect();
-    let text = if changes.is_empty() {
-        format!("'{a}' and {label} do the same thing")
-    } else {
-        let mut t = format!("'{a}' -> {label}:");
-        for c in &changes {
-            add_line(&mut t, &format!("  {c}"));
-        }
-        t
-    };
-    Ok(Out::new(
-        json!({ "from": a, "to": label, "identical": changes.is_empty(), "changes": rows }),
-        text,
-    ))
+    let mut t = Table::new(&["FIELD", "FROM", "TO"])
+        .title(format!("'{a}' -> {label}"))
+        .when_empty(format!(
+            "no differences: '{a}' and {label} do the same thing"
+        ));
+    for c in &changes {
+        t.push([
+            c.field.as_str(),
+            c.from.as_deref().unwrap_or("(unset)"),
+            c.to.as_deref().unwrap_or("(unset)"),
+        ]);
+    }
+    Ok(Out::one(t))
 }
 
 fn backup(ctx: &Ctx<'_>) -> Result<Out> {
@@ -271,11 +336,11 @@ fn backup(ctx: &Ctx<'_>) -> Result<Out> {
         );
     }
     let now = now_unix();
-    let mut rows = Vec::new();
-    let mut lines = Vec::new();
+    let mut t = Table::new(&["DEVICE", "PID", "SETTINGS", "BUTTONS"]).title("backups");
+    let mut notes = Vec::new();
     for c in &all {
         let d = c.open()?;
-        let (snapshot, notes) = capture(
+        let (snapshot, device_notes) = capture(
             &d,
             &format!("backup-{}-{now}", pid_hex(d.pid)),
             Store::Volatile,
@@ -289,26 +354,21 @@ fn backup(ctx: &Ctx<'_>) -> Result<Out> {
         } else {
             Some(Backup::capture(&d, ButtonSlot::Direct, now)?.save_in(&dir)?)
         };
-        lines.push(format!(
-            "{}: settings -> {}",
-            d.def.name,
-            settings_path.display()
-        ));
-        if let Some(b) = &buttons_path {
-            lines.push(format!("  button table -> {}", b.display()));
-        }
-        for n in &notes {
-            lines.push(format!("  note: {n}"));
-        }
-        rows.push(json!({
-            "device": d.def.name,
-            "pid": pid_hex(d.pid),
-            "settings": settings_path.display().to_string(),
-            "buttons": buttons_path.map(|b| b.display().to_string()),
-            "notes": notes,
-        }));
+        t.push([
+            d.def.name.clone(),
+            pid_hex(d.pid),
+            settings_path.display().to_string(),
+            buttons_path.map_or_else(|| "-".to_string(), |b| b.display().to_string()),
+        ]);
+        notes.extend(
+            device_notes
+                .into_iter()
+                .map(|n| format!("{}: {n}", d.def.name)),
+        );
     }
-    Ok(Out::new(json!({ "backups": rows }), lines.join("\n")))
+    let mut out = Out::one(t);
+    out.notes("notes", &notes);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -321,9 +381,9 @@ mod tests {
         let _l = n2_testkit::lock();
         let tmp = crate::testing::TempDir::new("plist");
         let _pin = n2_fs::RunDirPin::to(tmp.path());
-        let o = list();
-        assert_eq!(o.text, "no saved profiles");
-        assert_eq!(o.json["profiles"], json!([]));
+        let s = list().ascii();
+        assert!(s.contains("| no saved profiles |"), "{s}");
+        assert!(s.contains("| ACTIVE") && s.contains("| BINDS |"), "{s}");
     }
 
     #[test]
@@ -342,47 +402,42 @@ mod tests {
         a.save().unwrap();
         b.save().unwrap();
 
-        let l = list();
-        assert_eq!(l.json["profiles"].as_array().unwrap().len(), 2);
+        let l = list().ascii();
+        assert!(l.contains("alpha") && l.contains("beta"), "{l}");
         assert!(
-            l.text.contains("alpha") && l.text.contains("dpi 800"),
-            "{}",
-            l.text
+            crate::testing::has_row(
+                &l,
+                &[
+                    "",
+                    "alpha",
+                    "session only",
+                    "800",
+                    "400/800",
+                    "1000 Hz",
+                    "-",
+                    "-",
+                    "0"
+                ]
+            ),
+            "{l}"
         );
 
-        let s = show("alpha").unwrap();
-        assert_eq!(s.json["profile"]["dpi"], 800);
-        assert_eq!(s.json["profile"]["polling_hz"], 1000);
-        assert!(s.text.contains("dpi = 800"), "{}", s.text);
+        let s = show("alpha").unwrap().ascii();
+        assert!(s.contains("| dpi") && s.contains("800"), "{s}");
+        assert!(s.contains("polling_hz") && s.contains("1000"), "{s}");
 
         let ctx_reg = n2_device::Registry::default();
-        let d = diff(
-            &Ctx {
-                reg: &ctx_reg,
-                pid: None,
-            },
-            "alpha",
-            Some("beta"),
-        )
-        .unwrap();
-        assert_eq!(d.json["identical"], false);
-        let fields: Vec<&str> = d.json["changes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["field"].as_str().unwrap())
-            .collect();
-        assert_eq!(fields, vec!["dpi", "polling_hz", "brightness"]);
-        let same = diff(
-            &Ctx {
-                reg: &ctx_reg,
-                pid: None,
-            },
-            "alpha",
-            Some("alpha"),
-        )
-        .unwrap();
-        assert_eq!(same.json["identical"], true);
+        let ctx = Ctx {
+            reg: &ctx_reg,
+            pid: None,
+        };
+        let d = diff(&ctx, "alpha", Some("beta")).unwrap().ascii();
+        for field in ["dpi", "polling_hz", "brightness"] {
+            assert!(d.contains(&format!("| {field}")), "{field}: {d}");
+        }
+        assert!(d.contains("(unset)"), "{d}");
+        let same = diff(&ctx, "alpha", Some("alpha")).unwrap().ascii();
+        assert!(same.contains("no differences"), "{same}");
 
         assert!(delete("alpha").is_ok());
         let e = show("alpha").unwrap_err();
@@ -391,5 +446,21 @@ mod tests {
             Some(ErrorKind::NotFound(Subject::Profile))
         );
         assert!(delete("alpha").is_err());
+    }
+
+    #[test]
+    fn flatten_joins_nested_keys() {
+        let doc: toml::Table =
+            toml::from_str("a = 1\n[b]\nc = \"x\"\n[b.d]\ne = [1, 2]\n").unwrap();
+        let mut rows = Vec::new();
+        flatten("", &doc, &mut rows);
+        assert_eq!(
+            rows,
+            vec![
+                ("a".to_string(), "1".to_string()),
+                ("b.c".to_string(), "x".to_string()),
+                ("b.d.e".to_string(), "[1, 2]".to_string()),
+            ]
+        );
     }
 }

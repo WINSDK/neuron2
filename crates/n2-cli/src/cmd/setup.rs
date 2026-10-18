@@ -3,8 +3,8 @@
 
 use crate::cmd::{Ctx, device};
 use crate::out::{Out, pid_hex};
+use crate::table::Table;
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
 use std::path::PathBuf;
 
 fn data_dirs() -> Vec<(&'static str, PathBuf)> {
@@ -20,71 +20,64 @@ fn data_dirs() -> Vec<(&'static str, PathBuf)> {
 
 pub fn run(ctx: &Ctx<'_>, adopt: bool) -> Result<Out> {
     let root = n2_fs::run_root();
-    let mut lines = vec![format!("data directory: {}", root.display())];
-    let mut dirs = Vec::new();
+    let mut dirs =
+        Table::new(&["DIRECTORY", "PATH"]).title(format!("data directory {}", root.display()));
     for (label, path) in data_dirs() {
         n2_fs::paths::ensure_dir(&path).with_context(|| format!("creating {}", path.display()))?;
-        dirs.push(json!({ "name": label, "path": path.display().to_string() }));
+        dirs.push([label.to_string(), path.display().to_string()]);
     }
-    lines.push(format!(
-        "  ready: {}",
-        data_dirs()
-            .iter()
-            .map(|(l, _)| *l)
-            .collect::<Vec<_>>()
-            .join(", ")
-    ));
+    let mut out = Out::one(dirs);
 
-    let mut devices = Vec::new();
     let found = ctx.reg.connected()?;
-    if found.is_empty() {
-        lines.push("no recognized Razer devices connected".to_string());
-    }
+    let mut devices = Table::new(&["NAME", "PID", "MODE", "ACCESS"])
+        .title("devices")
+        .when_empty("no recognized Razer devices connected");
+    let mut problems = Vec::new();
     for c in &found {
-        let opened = c.open();
-        let (status, err): (&str, Option<String>) = match &opened {
-            Ok(_) => ("ok", None),
-            Err(e) => ("cannot open", Some(format!("{e:#}"))),
-        };
-        lines.push(format!(
-            "{} (pid {}, {}): {status}",
-            c.def.name,
-            pid_hex(c.info.pid),
-            c.mode_name().unwrap_or("?")
-        ));
-        if let Some(e) = &err {
-            lines.push(format!("  {e}"));
-            if cfg!(target_os = "linux") {
-                lines.push("  tip: grant your user read/write on /dev/hidraw* with a udev rule (docs/CLI.md, Linux access)".to_string());
-            } else {
-                lines.push("  tip: close other tools holding the device (Synapse, other HID software) and retry".to_string());
+        let access = match c.open() {
+            Ok(_) => "ok".to_string(),
+            Err(e) => {
+                problems.push(format!("{}: {e:#}", c.def.name));
+                "cannot open".to_string()
             }
-        }
-        devices.push(json!({ "name": c.def.name, "pid": pid_hex(c.info.pid), "mode": c.mode_name(), "openable": err.is_none(), "error": err }));
+        };
+        devices.push([
+            c.def.name.clone(),
+            pid_hex(c.info.pid),
+            c.mode_name().unwrap_or("?").to_string(),
+            access,
+        ]);
+    }
+    out.push(devices);
+    if !problems.is_empty() {
+        problems.push(if cfg!(target_os = "linux") {
+            "tip: grant your user read/write on /dev/hidraw* with a udev rule (docs/CLI.md, Linux access)".to_string()
+        } else {
+            "tip: close other tools holding the device (Synapse, other HID software) and retry".to_string()
+        });
+        out.notes("access problems", &problems);
     }
 
     let unknown = ctx.reg.unknown()?;
-    let unknown_json: Vec<Value> = unknown
-        .iter()
-        .map(|(i, n)| json!({ "name": n, "pid": pid_hex(i.pid) }))
-        .collect();
-    let mut adopted = Value::Null;
     if !unknown.is_empty() {
         if adopt {
-            let o = device::adopt(ctx, false)?;
-            lines.push(o.text);
-            adopted = o.json;
+            out.extend(device::adopt(ctx, false)?);
         } else {
-            for (i, n) in &unknown {
-                lines.push(format!("new device {n} (pid {}): run `neuron2 setup --adopt` or `neuron2 adopt` to learn it", pid_hex(i.pid)));
-            }
+            out.push(device::unknown_table(&unknown));
         }
     }
-    lines.push("next: `neuron2 info`, `neuron2 dpi`, `neuron2 profile save <name>`".to_string());
-    Ok(Out::new(
-        json!({ "data_dir": root.display().to_string(), "directories": dirs, "devices": devices, "unknown": unknown_json, "adopted": adopted }),
-        lines.join("\n"),
-    ))
+    let mut next = Table::new(&["COMMAND", "DOES"]).title("next");
+    next.push(["neuron2 info", "show a device's settings"]);
+    next.push(["neuron2 dpi", "read or set the DPI"]);
+    next.push([
+        "neuron2 profile save <name>",
+        "capture the device's settings",
+    ]);
+    if !unknown.is_empty() && !adopt {
+        next.push(["neuron2 setup --adopt", "learn the new device"]);
+    }
+    out.push(next);
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -118,13 +111,12 @@ mod tests {
             assert!(tmp.path().join(d).is_dir(), "{d}");
         }
         assert!(tmp.path().join("devices").join("auto").is_dir());
-        assert_eq!(o.json["devices"][0]["openable"], true);
-        assert_eq!(o.json["unknown"][0]["pid"], "1234");
+        let o = o.ascii();
         assert!(
-            o.text.contains("Razer Naga V2 Pro (pid 00a7, wired): ok"),
-            "{}",
-            o.text
+            o.contains("| Razer Naga V2 Pro | 00a7 | wired | ok     |"),
+            "{o}"
         );
-        assert!(o.text.contains("setup --adopt"), "{}", o.text);
+        assert!(o.contains("| Mystery Mouse | 1234 |"), "{o}");
+        assert!(o.contains("neuron2 setup --adopt"), "{o}");
     }
 }

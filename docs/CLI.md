@@ -4,12 +4,11 @@
 command opens the device, does one job, and exits.
 
 ```
-neuron2 [--json] [--safe] [--pid <hex>] <command>
+neuron2 [--safe] [--pid <hex>] [command]
 ```
 
 | Flag | Meaning |
 | --- | --- |
-| `--json` | One JSON document on stdout. Errors go to stderr as `{"error": "...", "tip": "..."}`. |
 | `--safe` | Read-only: every device write is refused (`writes are paused (--safe)`). |
 | `--pid <hex>` | Act on the device with this pid (`00a8`, `0xA8`) when several are connected. |
 
@@ -39,26 +38,23 @@ the session. Buttons are the exception, see [bind](#bind).
 
 ### `list`
 Recognized devices, and unrecognized Razer control pipes (`new device ...: run neuron2 adopt`).
-JSON: `{"devices":[{"name","codename","pid","mode"}],"unknown":[{"name","pid"}]}`.
 
 ### `info`
 Firmware, device mode, DPI, polling, brightness, battery and the capability list of one device. A
 reading is attempted only if the device definition declares it. With several devices connected
 `info` shows the first and says `(1 of 2 devices; --pid to pick)`.
-JSON: `name codename pid [device{index,of}] [firmware] [mode] [dpi{x,y}] [polling_hz] [brightness]
-[battery{percent,charging}] capabilities[]`.
 
 ### `discover`
 Every Razer HID interface on the bus (read-only), whether it is a control pipe, and whether a
-definition covers it. JSON: `{"interfaces":[{pid,product,usage_page,usage,feature_len,control,recognized,definition}]}`.
+definition covers it. 
 
 ### `adopt [--dry-run]`
 Probes unknown Razer control pipes (getters only) and writes `devices/auto/razer-<pid>.toml`, plain
 config you can edit. Existing files are never overwritten. `--dry-run` prints the definition it
-would write. JSON: `{"adopted":[{pid,name,path}],"skipped":[...],"dry_run":bool}`.
+would write. 
 
 ### `battery`
-`Battery: 80% (charging)`. JSON `{"percent","charging"}`.
+A level and charging-state table.
 
 ### `setup [--adopt]`
 Creates the data directories, lists hardware, tests that each recognized device can be opened (and
@@ -68,18 +64,17 @@ says how to fix access if not), and with `--adopt` learns unknown devices.
 
 ### `dpi [VALUE] [--y Y] [--volatile]`
 No value reads. `VALUE` is 100 to 45000 (the same range profiles accept); `--y` sets a different vertical DPI.
-JSON: `{"x","y","requested":{x,y}|null,"verified":bool|null}`.
 
 ### `dpi stages [VALUES...] [--active N] [--volatile]`
 The list the DPI button cycles through (1 to 5 values). No values reads. `--active` counts from 1 and
-must be in the list. JSON: `{"stages":[x...],"stages_xy":[{x,y}],"active_index","active"[,"requested","verified"]}`.
+must be in the list. 
 
 ### `polling [HZ]`
 125, 250, 500, 1000, and 2000/4000/8000 on devices with the hi-res command. A rate the device does
-not take is an error, never snapped. JSON `{"hz","requested","verified"}`.
+not take is an error, never snapped.
 
 ### `brightness [PCT] [--volatile]`
-0 to 100. JSON `{"percent","requested","verified"}` (verified allows one rounding step: the device
+0 to 100. (verified allows one rounding step: the device
 stores 0..255).
 
 ## Lighting
@@ -107,7 +102,6 @@ Buttons are the ids in the device definition (decimal, or hex with `0x`). Output
 
 ### `bind list [--slot N]`
 Each listed button's current function read from the device (slot 0 is the live profile).
-JSON `{"device","pid","profile","buttons":[{id,stock,record,bind,factory}|{id,stock,error}]}`.
 
 ### `bind set <BUTTON> <OUTPUT> [--persist] [--allow-unverified]`
 Writes the button function and reads it back. Only keyboard encodings are confirmed on hardware;
@@ -133,11 +127,10 @@ A profile is a named bundle (DPI, stages, polling, brightness, a look, bindings,
 | `profile diff A [B]` | Field-level differences between two profiles, or A against the connected device (read on the plane A targets: onboard when A persists, live otherwise). |
 | `profile backup` | Write each connected device's settings and button table under `backups/`. |
 
-`profile apply` JSON: `{"profile","device","pid","persist","applied":[..],"skipped":[{field,reason}],"backup","complete","warnings"}`.
-A profile with out-of-range values is rejected before any write.
+`profile apply` 
 
 ## catalogue [keys|modifiers|mouse|dpi|colours]
-Everything the command line can name. `--json` returns `{topic:[{name,value}]}`.
+Everything the command line can name.
 
 ## Data directory
 

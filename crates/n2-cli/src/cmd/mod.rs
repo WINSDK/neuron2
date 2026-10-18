@@ -6,6 +6,7 @@ pub mod brightness;
 pub mod device;
 pub mod dpi;
 pub mod light;
+pub mod overview;
 pub mod polling;
 pub mod profile;
 pub mod setup;
@@ -28,14 +29,17 @@ pub fn store_for(volatile: bool) -> Store {
     Store::from_persist(!volatile)
 }
 
-/// `"verified"` / `"MISMATCH"` for a requested-vs-read-back comparison.
+/// Where a write lands, for table titles.
 #[must_use]
-pub fn verdict(ok: bool) -> &'static str {
-    if ok { "verified" } else { "MISMATCH" }
+pub fn store_label(volatile: bool) -> &'static str {
+    if volatile { "session only" } else { "onboard" }
 }
 
 /// Run one parsed command.
-pub fn dispatch(cmd: Cmd, ctx: &Ctx<'_>) -> Result<Out> {
+pub fn dispatch(cmd: Option<Cmd>, ctx: &Ctx<'_>) -> Result<Out> {
+    let Some(cmd) = cmd else {
+        return Ok(overview::run(ctx));
+    };
     match cmd {
         Cmd::List => device::list(ctx),
         Cmd::Info => device::info(ctx),

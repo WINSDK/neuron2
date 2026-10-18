@@ -64,8 +64,8 @@ pub fn tip_for(e: &anyhow::Error) -> Option<&'static str> {
 
 /// A runtime error as the text for stderr: the full chain (`{:#}`) plus its tip.
 #[must_use]
-pub fn render_error(e: &anyhow::Error, json: bool) -> String {
-    error_text(&format!("{e:#}"), tip_for(e), json)
+pub fn render_error(e: &anyhow::Error) -> String {
+    error_text(&format!("{e:#}"), tip_for(e))
 }
 
 /// The closest candidate to `word` (edit distance at most 2, or a shared prefix of 3+).
@@ -153,7 +153,7 @@ pub fn usage_lines(rendered: &str) -> Vec<String> {
 /// A command line clap rejected, as stderr text. clap's own `tip:` / "similar" hints survive as
 /// the tip.
 #[must_use]
-pub fn format_usage_error(e: &clap::Error, json: bool) -> String {
+pub fn format_usage_error(e: &clap::Error) -> String {
     let lines = usage_lines(&e.render().to_string());
     let (tips, body): (Vec<&String>, Vec<&String>) =
         lines.iter().partition(|l| l.starts_with("tip:"));
@@ -166,7 +166,7 @@ pub fn format_usage_error(e: &clap::Error, json: bool) -> String {
         .first()
         .map(|t| t.trim_start_matches("tip:").trim().to_string());
     let tip = tip.unwrap_or_else(|| "run `neuron2 help` for usage".to_string());
-    error_text(&message, Some(&tip), json)
+    error_text(&message, Some(&tip))
 }
 
 #[cfg(test)]
@@ -213,12 +213,12 @@ mod tests {
     fn render_error_adds_the_tip() {
         let e = anyhow::Error::from(ErrorKind::NotFound(Subject::Look).error("no look named 'x'"));
         assert_eq!(
-            render_error(&e, false),
+            render_error(&e),
             "error: no look named 'x'
 tip: see `neuron2 light look list`"
         );
         assert_eq!(
-            render_error(&anyhow::anyhow!("odd failure"), false),
+            render_error(&anyhow::anyhow!("odd failure")),
             "error: odd failure"
         );
     }

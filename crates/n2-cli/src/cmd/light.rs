@@ -1,9 +1,10 @@
 //! `light`: a static colour, saved looks, and per-key maps.
 
 use crate::cli::{LightCmd, LookCmd};
-use crate::cmd::{Ctx, store_for};
-use crate::out::{Out, add_line};
+use crate::cmd::{Ctx, store_for, store_label};
+use crate::out::{Out, list_block};
 use crate::spec::parse_colour;
+use crate::table::Table;
 use crate::tips::nearest;
 use anyhow::{Result, bail};
 use n2_data::{Capability, ErrorKind, Rgb, Subject};
@@ -11,8 +12,6 @@ use n2_device::WriteGate;
 use n2_device::read;
 use n2_device::{Intent, Need};
 use n2_settings::{KeyLayout, Look, LookStore};
-use serde_json::{Value, json};
-use std::fmt::Write as _;
 
 pub fn run(ctx: &Ctx<'_>, action: Option<LightCmd>) -> Result<Out> {
     match action.unwrap_or(LightCmd::Show) {
@@ -93,74 +92,54 @@ fn show(ctx: &Ctx<'_>) -> Result<Out> {
     } else {
         None
     };
-    let proto = format!("{:?}", l.protocol).to_lowercase();
     let layout = KeyLayout::for_lighting(l);
-    let mut text = format!(
-        "{}: {proto} lighting, {} LEDs ({} x {})",
-        d.def.name,
-        l.led_count(),
-        l.rows,
-        l.cols
-    );
+    let mut t = Table::fields(format!("{} lighting", d.def.name));
+    t.push([
+        "protocol".to_string(),
+        format!("{:?}", l.protocol).to_lowercase(),
+    ]);
+    t.push([
+        "leds".to_string(),
+        format!("{} ({} x {})", l.led_count(), l.rows, l.cols),
+    ]);
     if let Some(b) = brightness {
-        let _ = write!(text, ", brightness {b}%");
+        t.push(["brightness".to_string(), format!("{b}%")]);
     }
     if let Some(k) = layout {
-        add_line(
-            &mut text,
-            &format!("key names ({}): {}", k.name, k.key_names().join(" ")),
-        );
+        t.push(["layout".to_string(), k.name.clone()]);
+    }
+    let mut out = Out::one(t);
+    if let Some(k) = layout {
+        let names = k.key_names();
+        let mut kt = Table::new(&["KEY NAMES"]).title(format!("keys ({})", k.name));
+        kt.push([list_block(&names, 56)]);
+        out.push(kt);
     }
     let saved = LookStore::default_dir().list().unwrap_or_default();
     if !saved.is_empty() {
-        add_line(&mut text, &format!("saved looks: {}", saved.join(", ")));
+        let mut lt = Table::new(&["NAME"]).title("saved looks");
+        for n in &saved {
+            lt.push([n.as_str()]);
+        }
+        out.push(lt);
     }
-    Ok(Out::new(
-        json!({
-            "name": d.def.name,
-            "protocol": proto,
-            "rows": l.rows,
-            "cols": l.cols,
-            "leds": l.led_count(),
-            "brightness": brightness,
-            "layout": layout.map(|k| &k.name),
-            "key_names": layout.map(KeyLayout::key_names),
-            "looks": saved,
-        }),
-        text,
-    ))
+    Ok(out)
 }
 
-fn look_json(l: &Look) -> Value {
-    json!({
-        "name": l.name,
-        "colour": l.colour.map(Rgb::to_hex),
-        "keys": l.keys.iter().map(|(i, c)| (i.to_string(), Value::String(c.to_hex()))).collect::<serde_json::Map<_, _>>(),
-    })
+/// A look's colour for a table cell.
+fn colour_text(l: &Look) -> String {
+    l.colour.map_or_else(|| "-".to_string(), Rgb::to_hex)
 }
 
-fn look_text(l: &Look) -> String {
-    let mut parts = Vec::new();
-    if let Some(c) = l.colour {
-        parts.push(format!("colour {}", c.to_hex()));
-    }
-    if !l.keys.is_empty() {
-        let k: Vec<String> = l
-            .keys
-            .iter()
-            .map(|(i, c)| format!("{i}={}", c.to_hex()))
-            .collect();
-        parts.push(format!("keys {}", k.join(" ")));
-    }
-    format!(
-        "{}: {}",
-        if l.name.is_empty() {
-            "(unsaved)"
-        } else {
-            &l.name
-        },
-        parts.join("; ")
-    )
+/// `1=#ff0000 3=#00ff00`, broken into lines.
+fn keys_text(l: &Look) -> String {
+    let keys: Vec<String> = l
+        .keys
+        .iter()
+        .map(|(i, c)| format!("{i}={}", c.to_hex()))
+        .collect();
+    let words: Vec<&str> = keys.iter().map(String::as_str).collect();
+    list_block(&words, 44)
 }
 
 fn apply(ctx: &Ctx<'_>, look: &Look, volatile: bool) -> Result<Out> {
@@ -170,16 +149,40 @@ fn apply(ctx: &Ctx<'_>, look: &Look, volatile: bool) -> Result<Out> {
     let want = store_for(volatile);
     let gate = WriteGate::new(&d)?;
     let applied = look.apply(&gate, want)?;
-    let mut text = format!("light -> {}", look_text(look));
-    if volatile {
-        text.push_str(" (session only)");
-    } else if !applied.store.is_persist() {
-        text.push_str(" (session only: this device or look cannot be stored onboard)");
+    let mut t = Table::new(&["FIELD", "REQUESTED", "RESULT"])
+        .title(format!("light ({})", store_label(volatile)));
+    if !look.name.is_empty() {
+        t.push(["look", look.name.as_str(), "applied"]);
     }
-    Ok(Out::new(
-        json!({ "applied": look_json(look), "persist": applied.store.is_persist(), "requested_persist": want.is_persist() }),
-        text,
-    ))
+    if look.colour.is_some() {
+        t.push([
+            "colour".to_string(),
+            colour_text(look),
+            "applied".to_string(),
+        ]);
+    }
+    if !look.keys.is_empty() {
+        t.push([
+            format!("keys ({})", look.keys.len()),
+            keys_text(look),
+            "applied".to_string(),
+        ]);
+    }
+    t.push([
+        "store".to_string(),
+        store_label(volatile).to_string(),
+        if want.is_persist() == applied.store.is_persist() {
+            store_label(!applied.store.is_persist()).to_string()
+        } else {
+            "session only (this device or look cannot be stored onboard)".to_string()
+        },
+    ]);
+    let mut out = Out::one(t);
+    out.notes(
+        "note",
+        &["lighting is write-only: colours cannot be read back to verify".to_string()],
+    );
+    Ok(out)
 }
 
 /// The "no such look" error with the closest saved name.
@@ -204,38 +207,55 @@ pub fn load_look(name: &str) -> Result<Look> {
     }
 }
 
-fn looks_cmd(ctx: &Ctx<'_>, action: LookCmd) -> Result<Out> {
-    match action {
+fn looks_cmd(ctx: &Ctx<'_>, action: Option<LookCmd>) -> Result<Out> {
+    match action.unwrap_or(LookCmd::List) {
         LookCmd::List => {
-            let names = LookStore::default_dir().list()?;
-            let text = if names.is_empty() {
-                "no saved looks".to_string()
-            } else {
-                names.join("\n")
-            };
-            Ok(Out::new(json!({ "looks": names }), text))
+            let store = LookStore::default_dir();
+            let mut t = Table::new(&["NAME", "COLOUR", "KEYS"])
+                .title("saved looks")
+                .right(2)
+                .when_empty("no saved looks");
+            for name in store.list()? {
+                match store.load(&name) {
+                    Ok(l) => t.push([name, colour_text(&l), l.keys.len().to_string()]),
+                    Err(e) => t.push([name, format!("unreadable: {e:#}"), String::new()]),
+                }
+            }
+            Ok(Out::one(t))
         }
         LookCmd::Show { name } => {
             let l = load_look(&name)?;
-            Ok(Out::new(look_json(&l), look_text(&l)))
+            let mut t = Table::fields(format!("look {name}"));
+            t.push(["colour".to_string(), colour_text(&l)]);
+            t.push(["keys".to_string(), l.keys.len().to_string()]);
+            let mut out = Out::one(t);
+            if !l.keys.is_empty() {
+                let mut kt = Table::new(&["LED", "COLOUR"]).title("per-key").right(0);
+                for (i, c) in &l.keys {
+                    kt.push([i.to_string(), c.to_hex()]);
+                }
+                out.push(kt);
+            }
+            Ok(out)
         }
         LookCmd::Save { name, colour, keys } => {
             LookStore::default_dir().path(&name)?;
             let look = build_look(&name, colour.as_deref(), &keys, device_layout(ctx))?;
             let p = LookStore::default_dir().save(&look)?;
-            Ok(Out::new(
-                json!({ "saved": look_json(&look), "path": p.display().to_string() }),
-                format!("saved look '{name}' -> {}", p.display()),
-            ))
+            let mut t = Table::fields("saved look");
+            t.push(["name".to_string(), name]);
+            t.push(["colour".to_string(), colour_text(&look)]);
+            t.push(["keys".to_string(), look.keys.len().to_string()]);
+            t.push(["path".to_string(), p.display().to_string()]);
+            Ok(Out::one(t))
         }
         LookCmd::Delete { name } => {
             if !LookStore::default_dir().delete(&name)? {
                 return Err(missing(&name));
             }
-            Ok(Out::new(
-                json!({ "deleted": name }),
-                format!("deleted look '{name}'"),
-            ))
+            let mut t = Table::new(&["LOOK", "RESULT"]).title("delete look");
+            t.push([name.as_str(), "deleted"]);
+            Ok(Out::one(t))
         }
         LookCmd::Apply { name, volatile } => {
             let look = load_look(&name)?;
@@ -274,9 +294,15 @@ mod tests {
 
     #[test]
     fn look_rendering() {
-        let l = build_look("w", Some("ff0000"), &["2=00ff00".into()], None).unwrap();
-        assert_eq!(look_text(&l), "w: colour #ff0000; keys 2=#00ff00");
-        assert_eq!(look_json(&l)["keys"]["2"], "#00ff00");
-        assert_eq!(look_json(&l)["colour"], "#ff0000");
+        let l = build_look(
+            "w",
+            Some("ff0000"),
+            &["2=00ff00".into(), "5=0000ff".into()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(colour_text(&l), "#ff0000");
+        assert_eq!(keys_text(&l), "2=#00ff00, 5=#0000ff");
+        assert_eq!(colour_text(&Look::named("x")), "-");
     }
 }

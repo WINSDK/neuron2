@@ -1,7 +1,7 @@
 //! `neuron2`: onboard configuration for Razer devices from the command line.
 //!
 //! Layout: [`cli`] is the grammar, [`cmd`] has one module per command group, [`out`] the output
-//! contract (`--json`, tables), [`tips`] the error "tip:" handler, [`spec`] the text specs and
+//! contract (every result is a sequence of tables), [`table`] the box-drawing renderer, [`tips`] the error "tip:" handler, [`spec`] the text specs and
 //! catalogue. Reads are `n2_device::read`; device selection is `n2_device::Registry::resolve`.
 
 mod cli;
@@ -10,6 +10,7 @@ mod cmd;
 mod e2e;
 mod out;
 mod spec;
+mod table;
 #[cfg(test)]
 mod testing;
 mod tips;
@@ -36,8 +37,6 @@ fn execute(cli: cli::Cli) -> anyhow::Result<out::Out> {
 }
 
 fn main() -> ExitCode {
-    // `--json` is read before clap so even a parse failure reports in the shape the caller asked for.
-    let json = std::env::args().any(|a| a == "--json");
     let cli = match cli::Cli::try_parse() {
         Ok(c) => c,
         Err(e) if !e.use_stderr() => {
@@ -45,7 +44,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("{}", tips::format_usage_error(&e, json));
+            eprintln!("{}", tips::format_usage_error(&e));
             return ExitCode::from(2);
         }
     };
@@ -62,11 +61,13 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(o) => {
-            let _ = writeln!(std::io::stdout(), "{}", o.render(json));
+            // std writes UTF-8 to a Windows console as UTF-16, so the box glyphs need no code page.
+            let text = o.render(table::detect_style(), table::detect_width());
+            let _ = writeln!(std::io::stdout(), "{text}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("{}", tips::render_error(&e, json));
+            eprintln!("{}", tips::render_error(&e));
             ExitCode::FAILURE
         }
     }

@@ -35,12 +35,12 @@ neuron2 light look save warm --colour ff8000
 neuron2 bind set 0x40 ctrl+s        # button -> key, written to the device
 neuron2 profile save work           # capture the device into a profile
 neuron2 profile apply work
-neuron2 --json dpi                  # one JSON document on stdout
+neuron2                            # overview: devices and commands
 neuron2 --safe dpi 1600             # read-only: refuses the write
 ```
 
 Every write is verified by reading it back and the output reports what the device holds. See
-`docs/CLI.md` for the full command reference, the `--json` shapes, Linux access and known limits.
+`docs/CLI.md` for the full command reference, Linux access and known limits.
 
 ## Build and test
 

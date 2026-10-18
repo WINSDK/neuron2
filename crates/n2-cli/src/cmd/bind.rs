@@ -1,19 +1,19 @@
 //! `bind`: what a button on the device does, written to the device's own memory.
 
 use crate::cli::BindCmd;
-use crate::cmd::{Ctx, verdict};
-use crate::out::{Out, add_line, pid_hex, table};
+use crate::cmd::Ctx;
+use crate::out::{Change, Out, change_table};
 use crate::spec;
+use crate::table::Table;
 use anyhow::{Result, bail};
 use n2_data::{ButtonSlot, Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_device::{Intent, Need};
 use n2_settings::bindings::{BindingSet, Button, decode, encode, read_record, record};
 use n2_wire::hex::to_hex;
-use serde_json::json;
 
-pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
-    match action {
+pub fn run(ctx: &Ctx<'_>, action: Option<BindCmd>) -> Result<Out> {
+    match action.unwrap_or(BindCmd::List { slot: 0 }) {
         BindCmd::List { slot } => list(ctx, slot),
         BindCmd::Set {
             button,
@@ -29,6 +29,15 @@ pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
             (Some(b), false) => clear(ctx, b, persist),
             _ => clear_all(ctx, persist),
         },
+    }
+}
+
+/// Where a button write lands, for table titles.
+fn where_label(persist: bool) -> &'static str {
+    if persist {
+        "onboard, not hardware-proven"
+    } else {
+        "live profile"
     }
 }
 
@@ -72,47 +81,38 @@ fn list(ctx: &Ctx<'_>, slot: u8) -> Result<Out> {
     let d = ctx
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::ButtonFunction), Intent::Read)?;
-    let mut rows = Vec::new();
-    let mut cells: Vec<Vec<String>> = Vec::new();
+    let mut t = Table::new(&["BUTTON", "STOCK", "STATE", "BINDING"])
+        .title(format!("{} (profile {slot})", d.def.name))
+        .right(0)
+        .when_empty("the definition lists no buttons");
     for b in &d.def.buttons {
         let stock = spec::key_name(b.stock_usage);
         match read_record(&d, which, Button(b.id)) {
             Ok(rec) => {
                 let factory = rec == record::stock(b.stock_usage);
-                rows.push(json!({
-                    "id": b.id,
-                    "stock": stock,
-                    "record": to_hex(rec),
-                    "bind": decode(rec).map(spec::describe_output),
-                    "factory": factory,
-                }));
-                cells.push(vec![
+                t.push([
                     b.id.to_string(),
                     stock,
-                    format!(
-                        "{}{}",
-                        describe_record(rec),
-                        if factory { "  (factory)" } else { "" }
-                    ),
+                    if factory { "factory" } else { "custom" }.to_string(),
+                    describe_record(rec),
                 ]);
             }
-            Err(e) => {
-                rows.push(json!({ "id": b.id, "stock": stock, "error": format!("{e:#}") }));
-                cells.push(vec![b.id.to_string(), stock, format!("read failed: {e:#}")]);
-            }
+            Err(e) => t.push([
+                b.id.to_string(),
+                stock,
+                "unreadable".to_string(),
+                format!("read failed: {e:#}"),
+            ]),
         }
     }
-    let mut text = format!("{} (profile {slot})", d.def.name);
-    if d.def.buttons.is_empty() {
-        text.push_str("\n(the definition lists no buttons)");
-    } else {
-        text.push('\n');
-        text.push_str(&table(&["BUTTON", "STOCK", "BINDING"], &cells));
-    }
-    Ok(Out::new(
-        json!({ "device": d.def.name, "pid": pid_hex(d.pid), "profile": slot, "buttons": rows }),
-        text,
-    ))
+    Ok(Out::one(t))
+}
+
+/// The binding a button currently has in the live profile, when it can be read.
+fn current(d: &Device, button: Button) -> Option<String> {
+    read_record(d, ButtonSlot::Direct, button)
+        .ok()
+        .map(describe_record)
 }
 
 fn set(
@@ -128,6 +128,7 @@ fn set(
         Need::Cap(Capability::ButtonFunction),
         Intent::Write,
     )?;
+    let was = current(&d, button);
     let mut set = BindingSet::new();
     set.bind(button, out);
     let gate = WriteGate::new(&d)?;
@@ -136,12 +137,17 @@ fn set(
         return Err(why.context(format!("button {b} was not written")));
     }
     let want = encode(out);
-    let ok = read_record(&d, ButtonSlot::Direct, button)? == want;
-    let desc = spec::describe_output(out);
-    Ok(Out::new(
-        json!({ "button": button.0, "bind": desc, "record": to_hex(want), "persist": persist, "verified": ok }),
-        format!("button {button} -> {desc}  [{}]", verdict(ok)),
-    ))
+    let got = read_record(&d, ButtonSlot::Direct, button)?;
+    Ok(Out::one(change_table(
+        &format!("bind set ({})", where_label(persist)),
+        &[Change::new(
+            format!("button {button}"),
+            was,
+            spec::describe_output(out),
+            describe_record(got),
+            got == want,
+        )],
+    )))
 }
 
 fn clear(ctx: &Ctx<'_>, button: Button, persist: bool) -> Result<Out> {
@@ -152,14 +158,20 @@ fn clear(ctx: &Ctx<'_>, button: Button, persist: bool) -> Result<Out> {
     )?;
     let usage = stock_usage(&d.def, button)?;
     let rec = record::stock(usage);
+    let was = current(&d, button);
     let gate = WriteGate::new(&d)?;
     gate.write_button(button.0, rec, Store::from_persist(persist))?;
-    let ok = read_record(&d, ButtonSlot::Direct, button)? == rec;
-    let name = spec::key_name(usage);
-    Ok(Out::new(
-        json!({ "button": button.0, "bind": null, "factory": name, "persist": persist, "verified": ok }),
-        format!("button {button} -> factory ({name})  [{}]", verdict(ok)),
-    ))
+    let got = read_record(&d, ButtonSlot::Direct, button)?;
+    Ok(Out::one(change_table(
+        &format!("bind clear ({})", where_label(persist)),
+        &[Change::new(
+            format!("button {button}"),
+            was,
+            format!("factory ({})", spec::key_name(usage)),
+            describe_record(got),
+            got == rec,
+        )],
+    )))
 }
 
 fn clear_all(ctx: &Ctx<'_>, persist: bool) -> Result<Out> {
@@ -168,30 +180,46 @@ fn clear_all(ctx: &Ctx<'_>, persist: bool) -> Result<Out> {
         Need::Cap(Capability::ButtonFunction),
         Intent::Write,
     )?;
+    let before: Vec<(u8, Option<String>)> = d
+        .def
+        .buttons
+        .iter()
+        .map(|b| (b.id, current(&d, Button(b.id))))
+        .collect();
     let gate = WriteGate::new(&d)?;
     let outcome = BindingSet::restore_stock(&gate, Store::from_persist(persist))?;
-    let ok = outcome.is_clean() && all_factory(&d);
-    let written: Vec<u8> = outcome.written.iter().map(|b| b.0).collect();
-    let failed: Vec<serde_json::Value> = outcome
-        .failed
-        .iter()
-        .map(|(b, why)| json!({ "button": b.0, "error": format!("{why:#}") }))
-        .collect();
-    let mut text = format!("{} button(s) -> factory  [{}]", written.len(), verdict(ok));
-    for (b, why) in &outcome.failed {
-        add_line(&mut text, &format!("  button {b}: {why:#}"));
+    let mut changes = Vec::new();
+    for b in &outcome.written {
+        let Some(def) = d.def.button(b.0) else {
+            continue;
+        };
+        let rec = record::stock(def.stock_usage);
+        let got = read_record(&d, ButtonSlot::Direct, *b).ok();
+        changes.push(Change::new(
+            format!("button {b}"),
+            before
+                .iter()
+                .find(|(id, _)| *id == b.0)
+                .and_then(|(_, w)| w.clone()),
+            format!("factory ({})", spec::key_name(def.stock_usage)),
+            got.map_or_else(|| "?".to_string(), describe_record),
+            got == Some(rec),
+        ));
     }
-    Ok(Out::new(
-        json!({ "restored": written, "failed": failed, "persist": persist, "verified": ok }),
-        text,
-    ))
-}
-
-fn all_factory(d: &Device) -> bool {
-    d.def.buttons.iter().all(|b| {
-        read_record(d, ButtonSlot::Direct, Button(b.id))
-            .is_ok_and(|r| r == record::stock(b.stock_usage))
-    })
+    let mut out = Out::one(change_table(
+        &format!("bind clear --all ({})", where_label(persist)),
+        &changes,
+    ));
+    if !outcome.failed.is_empty() {
+        let mut t = Table::new(&["BUTTON", "ERROR"])
+            .title("not restored")
+            .right(0);
+        for (b, why) in &outcome.failed {
+            t.push([b.to_string(), format!("{why:#}")]);
+        }
+        out.push(t);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

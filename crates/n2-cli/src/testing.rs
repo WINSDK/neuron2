@@ -63,6 +63,13 @@ pub fn naga_phantom() -> MockDevice {
     m
 }
 
+/// Parse `args` like the real command line, run the command against `reg` and render it the way
+/// `main` does, with ASCII borders and no width limit so assertions are stable.
+#[allow(dead_code)]
+pub fn run_text(reg: &Registry, args: &[&str]) -> anyhow::Result<String> {
+    run_cmd(reg, args).map(|o| o.ascii())
+}
+
 /// Parse `args` like the real command line and run the command against `reg`.
 pub fn run_cmd(reg: &Registry, args: &[&str]) -> anyhow::Result<Out> {
     let cli = Cli::try_parse_from(std::iter::once("neuron2").chain(args.iter().copied()))
@@ -71,3 +78,29 @@ pub fn run_cmd(reg: &Registry, args: &[&str]) -> anyhow::Result<Out> {
 }
 
 pub use n2_testkit::TempDir;
+
+/// The cells of every table row in rendered ASCII `text`, trimmed: `| a | b |` becomes `["a", "b"]`.
+/// Border lines are skipped, so assertions do not depend on column widths.
+pub fn rows(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .filter(|l| l.starts_with('|'))
+        .map(|l| {
+            l.trim_matches('|')
+                .split('|')
+                .map(|c| c.trim().to_string())
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether some row of `text` has exactly these cells.
+pub fn has_row(text: &str, cells: &[&str]) -> bool {
+    rows(text)
+        .iter()
+        .any(|r| r.iter().map(String::as_str).eq(cells.iter().copied()))
+}
+
+/// Cell `i` of a row, or `""` when the row is shorter (title and note rows have one cell).
+pub fn cell(r: &[String], i: usize) -> &str {
+    r.get(i).map_or("", String::as_str)
+}

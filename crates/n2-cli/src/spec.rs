@@ -5,11 +5,11 @@
 //! optional `key:` prefix and the colour names.
 
 use crate::out::Out;
+use crate::table::Table;
 use anyhow::{Context, Result, bail};
 use n2_data::{ErrorKind, Rgb, Subject};
 use n2_settings::bindings::key;
 use n2_settings::{Button, DpiStep, MouseButton, Output};
-use serde_json::json;
 
 /// A device pid typed as hex, with or without `0x`.
 pub fn parse_pid(s: &str) -> Result<u16> {
@@ -141,7 +141,7 @@ impl Topic {
     }
 }
 
-/// The catalogue: every nameable thing, or one topic.
+/// The catalogue: every nameable thing, or one topic, one table each.
 #[must_use]
 pub fn catalogue(topic: Option<Topic>) -> Out {
     let one;
@@ -152,26 +152,23 @@ pub fn catalogue(topic: Option<Topic>) -> Out {
         }
         None => &Topic::ALL,
     };
-    let mut doc = serde_json::Map::new();
-    let mut text = Vec::new();
+    let mut out = Out::new();
     for &t in topics {
-        let entries = t.entries();
-        doc.insert(
-            t.name().to_string(),
-            serde_json::Value::Array(
-                entries
-                    .iter()
-                    .map(|(n, v)| json!({ "name": n, "value": v }))
-                    .collect(),
-            ),
-        );
-        let list: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
-        text.push(format!("{}: {}", t.name(), list.join(" ")));
+        let mut table = Table::new(&["NAME", "VALUE"]).title(t.name());
+        for (n, v) in t.entries() {
+            table.push([n, v]);
+        }
+        out.push(table);
     }
     if topic.is_none() {
-        text.push("forms: ctrl+s  key:ctrl+s  mouse:back  dpi:cycle  (mouse and dpi binds are not hardware-verified yet)".to_string());
+        let mut forms = Table::new(&["FORM", "MEANS"]).title("forms");
+        forms.push(["ctrl+s", "a key chord (same as key:ctrl+s)"]);
+        forms.push(["key:ctrl+s", "a key chord"]);
+        forms.push(["mouse:back", "a mouse button (not hardware-verified yet)"]);
+        forms.push(["dpi:cycle", "a DPI step (not hardware-verified yet)"]);
+        out.push(forms);
     }
-    Out::new(serde_json::Value::Object(doc), text.join("\n"))
+    out
 }
 
 #[cfg(test)]
@@ -247,13 +244,17 @@ mod tests {
     #[test]
     fn catalogue_lists_every_topic_or_one() {
         let all = catalogue(None);
-        for t in ["keys", "modifiers", "mouse", "dpi", "colours"] {
-            assert!(all.json.get(t).is_some(), "{t}");
+        let text = all.ascii();
+        for t in ["keys", "modifiers", "mouse", "dpi", "colours", "forms"] {
+            assert!(text.contains(&format!("| {t} ")), "{t}");
         }
-        assert!(all.json["keys"].as_array().unwrap().len() > 80);
-        assert_eq!(all.json["modifiers"].as_array().unwrap().len(), 8);
+        assert_eq!(all.tables.len(), 6);
+        assert!(Topic::Keys.entries().len() > 80);
+        assert_eq!(Topic::Modifiers.entries().len(), 8);
         let one = catalogue(Some(Topic::Mouse));
-        assert_eq!(one.text, "mouse: left right middle back forward");
-        assert!(one.json.get("keys").is_none());
+        assert_eq!(one.tables.len(), 1);
+        let s = one.ascii();
+        assert!(crate::testing::has_row(&s, &["back", "mouse:back"]), "{s}");
+        assert!(!s.contains("modifiers"));
     }
 }

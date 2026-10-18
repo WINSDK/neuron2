@@ -1,13 +1,13 @@
 //! `brightness`: lighting brightness in percent.
 
-use crate::cmd::{Ctx, store_for, verdict};
-use crate::out::Out;
+use crate::cmd::{Ctx, store_for, store_label};
+use crate::out::{Change, Out, change_table};
+use crate::table::Table;
 use anyhow::Result;
 use n2_data::Capability;
 use n2_device::WriteGate;
 use n2_device::read;
 use n2_device::{Intent, Need};
-use serde_json::json;
 
 /// The device stores brightness in 0..=255, so a read-back can differ by a rounding step.
 #[must_use]
@@ -21,22 +21,28 @@ pub fn run(ctx: &Ctx<'_>, pct: Option<u8>, volatile: bool) -> Result<Out> {
             .reg
             .resolve(ctx.pid, Need::Cap(Capability::Brightness), Intent::Read)?;
         let got = read::brightness_percent(&d)?;
-        return Ok(Out::new(
-            json!({ "percent": got, "requested": null, "verified": null }),
-            format!("brightness: {got}%"),
-        ));
+        let mut t = Table::new(&["BRIGHTNESS"]).title("brightness").right(0);
+        t.push([format!("{got}%")]);
+        return Ok(Out::one(t));
     };
     let d = ctx
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::SetBrightness), Intent::Write)?;
+    let was = read::brightness_percent(&d).ok();
     let gate = WriteGate::new(&d)?;
     gate.set_brightness(want, store_for(volatile))?;
     let got = read::brightness_percent(&d)?;
     let ok = close_enough(got, want);
-    Ok(Out::new(
-        json!({ "percent": got, "requested": want, "verified": ok }),
-        format!("brightness -> {got}%  [{}]", verdict(ok)),
-    ))
+    Ok(Out::one(change_table(
+        &format!("brightness ({})", store_label(volatile)),
+        &[Change::new(
+            "brightness",
+            was.map(|w| format!("{w}%")),
+            format!("{want}%"),
+            format!("{got}%"),
+            ok,
+        )],
+    )))
 }
 
 #[cfg(test)]

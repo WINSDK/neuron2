@@ -1,14 +1,14 @@
 //! `polling`: the report rate in Hz.
 
-use crate::cmd::{Ctx, verdict};
-use crate::out::Out;
+use crate::cmd::Ctx;
+use crate::out::{Change, Out, change_table};
+use crate::table::Table;
 use anyhow::{Result, bail};
 use n2_data::{Capability, DeviceDef, ErrorKind, Subject};
 use n2_device::WriteGate;
 use n2_device::read;
 use n2_device::writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
 use n2_device::{Intent, Need};
-use serde_json::json;
 
 /// The rates this device's definition lets us write.
 #[must_use]
@@ -41,7 +41,9 @@ pub fn run(ctx: &Ctx<'_>, hz: Option<u32>) -> Result<Out> {
             Intent::Read,
         )?;
         let hz = read::polling_rate(&d)?;
-        return Ok(Out::new(json!({ "hz": hz }), format!("polling: {hz} Hz")));
+        let mut t = Table::new(&["RATE"]).title("polling").right(0);
+        t.push([format!("{hz} Hz")]);
+        return Ok(Out::one(t));
     };
     let d = ctx.reg.resolve(
         ctx.pid,
@@ -49,14 +51,21 @@ pub fn run(ctx: &Ctx<'_>, hz: Option<u32>) -> Result<Out> {
         Intent::Write,
     )?;
     validate(&d.def, want)?;
+    let was = read::polling_rate(&d).ok();
     let gate = WriteGate::new(&d)?;
     // The gate reads the rate back from the getter it wrote through (and fails if it differs).
     let got = gate.set_polling_hz(want)?;
     let ok = got == want;
-    Ok(Out::new(
-        json!({ "hz": got, "requested": want, "verified": ok }),
-        format!("polling -> {got} Hz  [{}]", verdict(ok)),
-    ))
+    Ok(Out::one(change_table(
+        "polling",
+        &[Change::new(
+            "polling",
+            was.map(|w| format!("{w} Hz")),
+            format!("{want} Hz"),
+            format!("{got} Hz"),
+            ok,
+        )],
+    )))
 }
 
 #[cfg(test)]

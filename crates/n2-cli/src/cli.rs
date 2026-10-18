@@ -25,17 +25,15 @@ fn button_arg(s: &str) -> Result<Button, String> {
     about = "Onboard configuration for Razer devices: DPI, polling, lighting and button binds, kept in the device"
 )]
 pub struct Cli {
-    /// one JSON document on stdout; errors go to stderr as {"error": "...", "tip": "..."}
-    #[arg(long, global = true)]
-    pub json: bool,
     /// read-only: refuse every device write
     #[arg(long, global = true)]
     pub safe: bool,
     /// act on the device with this pid (hex) when several are connected
     #[arg(long, global = true, value_name = "PID", value_parser = pid_arg)]
     pub pid: Option<u16>,
+    /// with no command: an overview of the connected devices and the available commands
     #[command(subcommand)]
-    pub cmd: Cmd,
+    pub cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -74,12 +72,12 @@ pub enum Cmd {
     /// Button binds: list, set, clear
     Bind {
         #[command(subcommand)]
-        action: BindCmd,
+        action: Option<BindCmd>,
     },
     /// Profiles: named bundles of onboard settings
     Profile {
         #[command(subcommand)]
-        action: ProfileCmd,
+        action: Option<ProfileCmd>,
     },
     /// Check the data directory and connected hardware; prepare first use
     Setup(SetupArgs),
@@ -154,7 +152,7 @@ pub enum LightCmd {
     /// Saved looks
     Look {
         #[command(subcommand)]
-        action: LookCmd,
+        action: Option<LookCmd>,
     },
 }
 
@@ -296,24 +294,43 @@ mod tests {
 
     #[test]
     fn global_flags_work_before_and_after_the_command() {
-        let c = parse(&["--json", "--safe", "--pid", "00a8", "list"]).unwrap();
-        assert!(c.json && c.safe);
+        let c = parse(&["--safe", "--pid", "00a8", "list"]).unwrap();
+        assert!(c.safe);
         assert_eq!(c.pid, Some(0xa8));
-        let c = parse(&["list", "--json", "--pid", "0xA8"]).unwrap();
-        assert!(c.json);
+        let c = parse(&["list", "--safe", "--pid", "0xA8"]).unwrap();
+        assert!(c.safe);
         assert_eq!(c.pid, Some(0xa8));
         assert!(parse(&["list", "--pid", "zz"]).is_err());
+        assert!(parse(&["--json", "list"]).is_err(), "--json is gone");
+    }
+
+    #[test]
+    fn bare_invocation_and_bare_groups_parse() {
+        assert!(parse(&[]).unwrap().cmd.is_none());
+        let Some(Cmd::Bind { action: None }) = parse(&["bind"]).unwrap().cmd else {
+            panic!()
+        };
+        let Some(Cmd::Profile { action: None }) = parse(&["profile"]).unwrap().cmd else {
+            panic!()
+        };
+        let Some(Cmd::Light {
+            action: Some(LightCmd::Look { action: None }),
+        }) = parse(&["light", "look"]).unwrap().cmd
+        else {
+            panic!()
+        };
     }
 
     #[test]
     fn dpi_forms() {
-        let Cmd::Dpi(a) = parse(&["dpi"]).unwrap().cmd else {
+        let Cmd::Dpi(a) = parse(&["dpi"]).unwrap().cmd.unwrap() else {
             panic!()
         };
         assert!(a.value.is_none() && a.action.is_none());
         let Cmd::Dpi(a) = parse(&["dpi", "1600", "--y", "800", "--volatile"])
             .unwrap()
             .cmd
+            .unwrap()
         else {
             panic!()
         };
@@ -321,6 +338,7 @@ mod tests {
         let Cmd::Dpi(a) = parse(&["dpi", "stages", "400", "800", "1600", "--active", "2"])
             .unwrap()
             .cmd
+            .unwrap()
         else {
             panic!()
         };
@@ -348,17 +366,19 @@ mod tests {
     #[test]
     fn brightness_polling_and_light() {
         assert!(parse(&["brightness", "101"]).is_err());
-        let Cmd::Brightness { pct, volatile } =
-            parse(&["brightness", "40", "--volatile"]).unwrap().cmd
+        let Cmd::Brightness { pct, volatile } = parse(&["brightness", "40", "--volatile"])
+            .unwrap()
+            .cmd
+            .unwrap()
         else {
             panic!()
         };
         assert_eq!((pct, volatile), (Some(40), true));
-        let Cmd::Polling { hz } = parse(&["polling", "500"]).unwrap().cmd else {
+        let Cmd::Polling { hz } = parse(&["polling", "500"]).unwrap().cmd.unwrap() else {
             panic!()
         };
         assert_eq!(hz, Some(500));
-        let Cmd::Light { action: None } = parse(&["light"]).unwrap().cmd else {
+        let Cmd::Light { action: None } = parse(&["light"]).unwrap().cmd.unwrap() else {
             panic!()
         };
         let Cmd::Light {
@@ -366,6 +386,7 @@ mod tests {
         } = parse(&["light", "keys", "1=red", "2=00f", "--base", "black"])
             .unwrap()
             .cmd
+            .unwrap()
         else {
             panic!()
         };
@@ -374,13 +395,14 @@ mod tests {
         let Cmd::Light {
             action:
                 Some(LightCmd::Look {
-                    action: LookCmd::Save { name, colour, keys },
+                    action: Some(LookCmd::Save { name, colour, keys }),
                 }),
         } = parse(&[
             "light", "look", "save", "warm", "--colour", "ff8000", "--key", "3=fff",
         ])
         .unwrap()
         .cmd
+        .unwrap()
         else {
             panic!()
         };
@@ -394,13 +416,16 @@ mod tests {
     fn bind_and_profile_forms() {
         let Cmd::Bind {
             action:
-                BindCmd::Set {
+                Some(BindCmd::Set {
                     button,
                     output,
                     persist,
                     allow_unverified,
-                },
-        } = parse(&["bind", "set", "0x4b", "key:ctrl+s"]).unwrap().cmd
+                }),
+        } = parse(&["bind", "set", "0x4b", "key:ctrl+s"])
+            .unwrap()
+            .cmd
+            .unwrap()
         else {
             panic!()
         };
@@ -415,15 +440,18 @@ mod tests {
         );
         assert!(parse(&["bind", "clear", "5", "--all"]).is_err());
         let Cmd::Bind {
-            action: BindCmd::Clear { button, all, .. },
-        } = parse(&["bind", "clear", "--all"]).unwrap().cmd
+            action: Some(BindCmd::Clear { button, all, .. }),
+        } = parse(&["bind", "clear", "--all"]).unwrap().cmd.unwrap()
         else {
             panic!()
         };
         assert_eq!((button, all), (None, true));
         let Cmd::Bind {
-            action: BindCmd::List { slot },
-        } = parse(&["bind", "list", "--slot", "2"]).unwrap().cmd
+            action: Some(BindCmd::List { slot }),
+        } = parse(&["bind", "list", "--slot", "2"])
+            .unwrap()
+            .cmd
+            .unwrap()
         else {
             panic!()
         };
@@ -431,15 +459,16 @@ mod tests {
         assert!(parse(&["bind", "list", "--slot", "6"]).is_err());
         let Cmd::Profile {
             action:
-                ProfileCmd::Apply {
+                Some(ProfileCmd::Apply {
                     name,
                     volatile,
                     persist,
                     allow_unverified,
-                },
+                }),
         } = parse(&["profile", "apply", "work", "--persist"])
             .unwrap()
             .cmd
+            .unwrap()
         else {
             panic!()
         };
@@ -449,8 +478,8 @@ mod tests {
         );
         assert!(parse(&["profile", "apply", "work", "--persist", "--volatile"]).is_err());
         let Cmd::Profile {
-            action: ProfileCmd::Diff { a, b },
-        } = parse(&["profile", "diff", "a"]).unwrap().cmd
+            action: Some(ProfileCmd::Diff { a, b }),
+        } = parse(&["profile", "diff", "a"]).unwrap().cmd.unwrap()
         else {
             panic!()
         };
@@ -483,7 +512,7 @@ mod tests {
 
     #[test]
     fn catalogue_topic_is_validated() {
-        let Cmd::Catalogue { topic } = parse(&["catalogue", "keys"]).unwrap().cmd else {
+        let Cmd::Catalogue { topic } = parse(&["catalogue", "keys"]).unwrap().cmd.unwrap() else {
             panic!()
         };
         assert_eq!(topic, Some(Topic::Keys));
@@ -495,7 +524,7 @@ mod tests {
         let Err(e) = parse(&["batery"]) else {
             panic!("a typo must not parse")
         };
-        let text = crate::tips::format_usage_error(&e, false);
+        let text = crate::tips::format_usage_error(&e);
         assert!(text.starts_with("error: "), "{text}");
         assert!(text.contains("battery"), "{text}");
         assert!(text.contains("tip:"), "{text}");

@@ -1,15 +1,15 @@
 //! `dpi`: the active sensitivity, and the stage list the DPI button cycles through.
 
 use crate::cli::{DpiArgs, DpiCmd};
-use crate::cmd::{Ctx, store_for, verdict};
-use crate::out::Out;
+use crate::cmd::{Ctx, store_for, store_label};
+use crate::out::{Change, Out, change_table};
+use crate::table::Table;
 use anyhow::{Result, bail};
 use n2_data::{Capability, DpiStage, ErrorKind, Store, Subject};
 use n2_device::WriteGate;
 use n2_device::read;
 use n2_device::writes::payload::MAX_DPI_STAGES as MAX_STAGES;
 use n2_device::{Intent, Need};
-use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>, args: DpiArgs) -> Result<Out> {
     match args.action {
@@ -22,6 +22,10 @@ pub fn run(ctx: &Ctx<'_>, args: DpiArgs) -> Result<Out> {
     }
 }
 
+fn pair(x: u16, y: u16) -> String {
+    format!("{x} x {y}")
+}
+
 fn active(ctx: &Ctx<'_>, value: Option<u16>, y: Option<u16>, volatile: bool) -> Result<Out> {
     let Some(x) = value else {
         if y.is_some() {
@@ -31,24 +35,24 @@ fn active(ctx: &Ctx<'_>, value: Option<u16>, y: Option<u16>, volatile: bool) -> 
             .reg
             .resolve(ctx.pid, Need::Cap(Capability::Dpi), Intent::Read)?;
         let (x, y) = read::dpi(&d)?;
-        return Ok(Out::new(
-            json!({ "x": x, "y": y, "requested": null, "verified": null }),
-            format!("DPI: {x} x {y}"),
-        ));
+        let mut t = Table::new(&["X", "Y"]).title("DPI").right(0).right(1);
+        t.push([x.to_string(), y.to_string()]);
+        return Ok(Out::one(t));
     };
     let y = y.unwrap_or(x);
     let d = ctx
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::SetDpi), Intent::Write)?;
-    let gate = WriteGate::new(&d)?;
     let store = store_for(volatile);
+    let was = read::dpi_in(&d, store).ok().map(|(x, y)| pair(x, y));
+    let gate = WriteGate::new(&d)?;
     gate.set_dpi(x, y, store)?;
     let (gx, gy) = read::dpi_in(&d, store)?;
     let ok = (gx, gy) == (x, y);
-    Ok(Out::new(
-        json!({ "x": gx, "y": gy, "requested": { "x": x, "y": y }, "verified": ok }),
-        format!("DPI -> {gx} x {gy}  [{}]", verdict(ok)),
-    ))
+    Ok(Out::one(change_table(
+        &format!("DPI ({})", store_label(volatile)),
+        &[Change::new("dpi", was, pair(x, y), pair(gx, gy), ok)],
+    )))
 }
 
 /// `--active` is 1-based; reject a stage that is not in the list instead of clamping.
@@ -63,41 +67,40 @@ pub fn validate_active(active: u8, count: usize) -> Result<()> {
     Ok(())
 }
 
-fn stage_text(st: &[DpiStage], active: Option<u8>) -> String {
+/// `400 / 800x500 / 1600`: one stage per slot, `x` only when the axes differ.
+fn stage_list(st: &[DpiStage]) -> String {
     if st.is_empty() {
-        return "DPI stages: (none reported)".to_string();
+        return "(none)".to_string();
     }
-    let list: Vec<String> = st
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let v = if s.x == s.y {
+    st.iter()
+        .map(|s| {
+            if s.x == s.y {
                 s.x.to_string()
             } else {
                 format!("{}x{}", s.x, s.y)
-            };
-            if Some(i as u8) == active {
-                format!("[{v}]")
-            } else {
-                v
             }
         })
-        .collect();
-    format!(
-        "DPI stages: {}  (active marked, {} stage(s))",
-        list.join(" "),
-        st.len()
-    )
+        .collect::<Vec<_>>()
+        .join(" / ")
 }
 
-fn stage_json(st: &[DpiStage], active: Option<u8>) -> serde_json::Value {
-    let act = active.unwrap_or(0);
-    json!({
-        "stages": st.iter().map(|s| s.x).collect::<Vec<_>>(),
-        "stages_xy": st.iter().map(|s| json!({ "x": s.x, "y": s.y })).collect::<Vec<_>>(),
-        "active_index": act,
-        "active": u16::from(act) + 1,
-    })
+/// The stage table: one row per stage, the active one marked.
+fn stage_table(st: &[DpiStage], active: Option<u8>) -> Table {
+    let mut t = Table::new(&["STAGE", "X", "Y", "ACTIVE"])
+        .title("DPI stages")
+        .right(0)
+        .right(1)
+        .right(2)
+        .when_empty("no stages reported");
+    for (i, s) in st.iter().enumerate() {
+        t.push([
+            (i + 1).to_string(),
+            s.x.to_string(),
+            s.y.to_string(),
+            if Some(i as u8) == active { "*" } else { "" }.to_string(),
+        ]);
+    }
+    t
 }
 
 fn stages(ctx: &Ctx<'_>, values: &[u16], active: u8, volatile: bool) -> Result<Out> {
@@ -106,10 +109,7 @@ fn stages(ctx: &Ctx<'_>, values: &[u16], active: u8, volatile: bool) -> Result<O
             .reg
             .resolve(ctx.pid, Need::AnyOf(&[Capability::DpiStages]), Intent::Read)?;
         let t = read::dpi_stages(&d, Store::Volatile)?;
-        return Ok(Out::new(
-            stage_json(&t.stages, t.active),
-            stage_text(&t.stages, t.active),
-        ));
+        return Ok(Out::one(stage_table(&t.stages, t.active)));
     }
     if values.len() > MAX_STAGES {
         bail!(ErrorKind::BadInput(Subject::DpiStages).error(format!(
@@ -122,17 +122,34 @@ fn stages(ctx: &Ctx<'_>, values: &[u16], active: u8, volatile: bool) -> Result<O
     let d = ctx
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::SetDpiStages), Intent::Write)?;
+    let store = store_for(volatile);
+    let before = read::dpi_stages(&d, store).ok();
     let gate = WriteGate::new(&d)?;
-    gate.set_dpi_stages(&want, active - 1, store_for(volatile))?;
-    let t = read::dpi_stages(&d, store_for(volatile))?;
-    let ok = t.stages == want && t.active == Some(active - 1);
-    let mut j = stage_json(&t.stages, t.active);
-    j["requested"] = json!(values);
-    j["verified"] = json!(ok);
-    Ok(Out::new(
-        j,
-        format!("{}  [{}]", stage_text(&t.stages, t.active), verdict(ok)),
+    gate.set_dpi_stages(&want, active - 1, store)?;
+    let t = read::dpi_stages(&d, store)?;
+    let active_text =
+        |a: Option<u8>| a.map_or_else(|| "?".to_string(), |i| (u16::from(i) + 1).to_string());
+    let changes = [
+        Change::new(
+            "stages",
+            before.as_ref().map(|b| stage_list(&b.stages)),
+            stage_list(&want),
+            stage_list(&t.stages),
+            t.stages == want,
+        ),
+        Change::new(
+            "active stage",
+            before.as_ref().map(|b| active_text(b.active)),
+            active.to_string(),
+            active_text(t.active),
+            t.active == Some(active - 1),
+        ),
+    ];
+    Ok(Out::one(change_table(
+        &format!("DPI stages ({})", store_label(volatile)),
+        &changes,
     ))
+    .with(stage_table(&t.stages, t.active)))
 }
 
 #[cfg(test)]
@@ -162,17 +179,12 @@ mod tests {
             DpiStage { x: 800, y: 500 },
             DpiStage::symmetric(1600),
         ];
-        assert_eq!(
-            stage_text(&st, Some(1)),
-            "DPI stages: 400 [800x500] 1600  (active marked, 3 stage(s))"
-        );
-        assert_eq!(stage_text(&[], None), "DPI stages: (none reported)");
-        let j = stage_json(&st, Some(2));
-        assert_eq!(j["stages"], json!([400, 800, 1600]));
-        assert_eq!(
-            (j["active_index"].clone(), j["active"].clone()),
-            (json!(2), json!(3))
-        );
-        assert_eq!(j["stages_xy"][1], json!({ "x": 800, "y": 500 }));
+        assert_eq!(stage_list(&st), "400 / 800x500 / 1600");
+        assert_eq!(stage_list(&[]), "(none)");
+        let s = Out::one(stage_table(&st, Some(1))).ascii();
+        assert!(s.contains("| STAGE |    X |    Y | ACTIVE |"), "{s}");
+        assert!(s.contains("|     2 |  800 |  500 | *      |"), "{s}");
+        let none = Out::one(stage_table(&[], None)).ascii();
+        assert!(none.contains("no stages reported"), "{none}");
     }
 }

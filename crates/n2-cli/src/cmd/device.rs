@@ -3,48 +3,45 @@
 
 use crate::cmd::Ctx;
 use crate::out::{Out, pid_hex};
+use crate::table::{NO, Table, YES};
 use anyhow::{Context, Result};
-use n2_data::Capability;
+use n2_data::{Capability, DeviceDef};
 use n2_device::read;
 use n2_device::synth::{self, SynthCtx};
 use n2_device::{Device, RAZER_VID, is_razer_control_pipe};
-use serde_json::{Value, json};
-use std::fmt::Write as _;
 
 pub fn list(ctx: &Ctx<'_>) -> Result<Out> {
     let found = ctx.reg.connected()?;
-    let rows: Vec<Value> = found
-        .iter()
-        .map(|c| json!({ "name": c.def.name, "codename": c.def.codename, "pid": pid_hex(c.info.pid), "mode": c.mode_name().unwrap_or("?") }))
-        .collect();
     let unknown = ctx.reg.unknown()?;
-    let unknown_json: Vec<Value> = unknown
-        .iter()
-        .map(|(i, n)| json!({ "name": n, "pid": pid_hex(i.pid) }))
-        .collect();
-    let mut lines = Vec::new();
-    if rows.is_empty() {
-        lines.push("No recognized Razer devices found.".to_string());
-    }
-    for (i, n) in &unknown {
-        lines.push(format!(
-            "new device {n} (pid {}): run `neuron2 adopt` to learn it",
-            pid_hex(i.pid)
-        ));
-    }
+    let mut devices = Table::new(&["NAME", "CODENAME", "PID", "MODE"])
+        .title("devices")
+        .when_empty("No recognized Razer devices found.");
     for c in &found {
-        lines.push(format!(
-            "{}  [{}]  pid={}  mode={}",
-            c.def.name,
-            c.def.codename,
+        devices.push([
+            c.def.name.clone(),
+            c.def.codename.clone(),
             pid_hex(c.info.pid),
-            c.mode_name().unwrap_or("?")
-        ));
+            c.mode_name().unwrap_or("?").to_string(),
+        ]);
     }
-    Ok(Out::new(
-        json!({ "devices": rows, "unknown": unknown_json }),
-        lines.join("\n"),
-    ))
+    let mut out = Out::one(devices);
+    if !unknown.is_empty() {
+        out.push(unknown_table(&unknown));
+    }
+    Ok(out)
+}
+
+/// Unrecognized Razer control pipes, with the command that learns them.
+pub fn unknown_table(unknown: &[(n2_transport::HidDeviceInfo, String)]) -> Table {
+    let mut t = Table::new(&["NAME", "PID", "NEXT"]).title("new devices");
+    for (i, n) in unknown {
+        t.push([
+            n.clone(),
+            pid_hex(i.pid),
+            "run `neuron2 adopt` to learn it".to_string(),
+        ]);
+    }
+    t
 }
 
 pub fn info(ctx: &Ctx<'_>) -> Result<Out> {
@@ -52,110 +49,118 @@ pub fn info(ctx: &Ctx<'_>) -> Result<Out> {
     Ok(describe(&d, pos, total))
 }
 
-/// The `info` document for an open device. Each reading is attempted only when the definition
+/// The `info` table for an open device. Each reading is attempted only when the definition
 /// declares it, and one that fails is left out rather than failing the whole command.
 #[must_use]
 pub fn describe(d: &Device, pos: usize, total: usize) -> Out {
-    let mut v = json!({ "name": d.def.name, "codename": d.def.codename, "pid": pid_hex(d.pid) });
-    let mut lines = vec![
-        format!("{} [{}]", d.def.name, d.def.codename),
-        format!("  pid:      {}", pid_hex(d.pid)),
-    ];
+    let mut t = Table::fields(format!("{} [{}]", d.def.name, d.def.codename));
+    t.push(["pid".to_string(), pid_hex(d.pid)]);
     if total > 1 {
-        v["device"] = json!({ "index": pos, "of": total });
-        let _ = write!(lines[0], "  ({pos} of {total} devices; --pid to pick)");
+        t.push([
+            "device".to_string(),
+            format!("{pos} of {total} (--pid to pick)"),
+        ]);
     }
     if d.def.has_command("firmware_version")
         && let Ok(fw) = read::firmware(d)
     {
-        lines.push(format!("  firmware: v{fw}"));
-        v["firmware"] = fw.into();
+        t.push(["firmware".to_string(), format!("v{fw}")]);
     }
     if d.def.has_command("device_mode")
         && let Ok(m) = read::device_mode(d)
     {
-        v["mode"] = m.into();
-        lines.push(format!("  mode:     0x{m:02x}"));
+        t.push(["mode".to_string(), format!("0x{m:02x}")]);
     }
     if d.def.supports(Capability::Dpi)
         && let Ok((x, y)) = read::dpi(d)
     {
-        v["dpi"] = json!({ "x": x, "y": y });
-        lines.push(format!("  dpi:      {x} x {y}"));
+        t.push(["dpi".to_string(), format!("{x} x {y}")]);
     }
     if (d.def.supports(Capability::Polling) || d.def.supports(Capability::Polling2))
         && let Ok(hz) = read::polling_rate(d)
     {
-        v["polling_hz"] = hz.into();
-        lines.push(format!("  polling:  {hz} Hz"));
+        t.push(["polling".to_string(), format!("{hz} Hz")]);
     }
     if d.def.supports(Capability::Brightness)
         && let Ok(b) = read::brightness_percent(d)
     {
-        v["brightness"] = b.into();
-        lines.push(format!("  lighting: {b}% brightness"));
+        t.push(["brightness".to_string(), format!("{b}%")]);
     }
     if d.def.supports(Capability::Battery)
         && let Ok((pct, charging)) = read::battery(d)
     {
-        v["battery"] = json!({ "percent": pct, "charging": charging });
-        lines.push(format!(
-            "  battery:  {pct}%{}",
-            if charging { " (charging)" } else { "" }
-        ));
+        t.push([
+            "battery".to_string(),
+            format!("{pct}%{}", if charging { " (charging)" } else { "" }),
+        ]);
     }
-    let caps: Vec<&str> = d.def.capabilities().iter().map(|c| c.label()).collect();
-    lines.push(format!(
-        "  supports: {}",
-        if caps.is_empty() {
-            "nothing known".to_string()
-        } else {
-            caps.join(", ")
-        }
-    ));
-    v["capabilities"] = json!(caps);
-    Out::new(v, lines.join("\n"))
+    Out::one(t).with(capability_table(&d.def))
+}
+
+/// Capabilities grouped by name: one row each, with ticks for what can be read and what can be set.
+/// Lighting is write-only, onboard storage is the target of the set side, and a button function
+/// capability covers both directions.
+fn capability_table(def: &DeviceDef) -> Table {
+    use Capability as C;
+    let rows: [(&str, Option<C>, Option<C>); 9] = [
+        ("DPI", Some(C::Dpi), Some(C::SetDpi)),
+        ("DPI stages", Some(C::DpiStages), Some(C::SetDpiStages)),
+        ("Polling rate", Some(C::Polling), Some(C::SetPolling)),
+        ("Hi-res polling", Some(C::Polling2), Some(C::SetPolling2)),
+        ("Brightness", Some(C::Brightness), Some(C::SetBrightness)),
+        ("Battery (read only)", Some(C::Battery), None),
+        ("Onboard storage", None, Some(C::Storage)),
+        ("Lighting", None, Some(C::Lighting)),
+        (
+            "Button functions",
+            Some(C::ButtonFunction),
+            Some(C::ButtonFunction),
+        ),
+    ];
+    let mark = |c: Option<C>| match c {
+        Some(c) if def.supports(c) => YES,
+        _ => NO,
+    };
+    let mut t = Table::new(&["CAPABILITY", "READ", "SET"]).title("capabilities");
+    for (name, read, set) in rows {
+        t.push([name, mark(read), mark(set)]);
+    }
+    t
 }
 
 pub fn discover(ctx: &Ctx<'_>) -> Result<Out> {
     let infos = n2_transport::enumerate().context("enumerating HID devices")?;
-    let mut rows = Vec::new();
-    let mut lines = Vec::new();
+    let mut t = Table::new(&[
+        "PID",
+        "PRODUCT",
+        "USAGE",
+        "FEATURE",
+        "CONTROL",
+        "DEFINITION",
+    ])
+    .title("Razer HID interfaces")
+    .right(3)
+    .when_empty("No Razer HID interfaces found.");
     for i in infos.iter().filter(|i| i.vid == RAZER_VID) {
         let control = is_razer_control_pipe(i);
         let def = ctx
             .reg
             .find_for_pipe(i)
             .or_else(|| ctx.reg.find_by_pid(i.vid, i.pid));
-        rows.push(json!({
-            "pid": pid_hex(i.pid),
-            "product": i.product,
-            "usage_page": i.usage_page,
-            "usage": i.usage,
-            "feature_len": i.feature_len,
-            "control": control,
-            "recognized": def.is_some(),
-            "definition": def.map(|d| &d.name),
-        }));
-        let label: &str = if i.product.is_empty() {
-            def.map_or("-", |d| d.name.as_str())
-        } else {
-            &i.product
-        };
-        lines.push(format!(
-            "{}  usage {:04x}/{:04x}  feature {:>3}  {}  {}  {label}",
+        t.push([
             pid_hex(i.pid),
-            i.usage_page,
-            i.usage,
-            i.feature_len,
-            if control { "control" } else { "       " },
-            if def.is_some() { "known  " } else { "unknown" },
-        ));
+            if i.product.is_empty() {
+                "-".to_string()
+            } else {
+                i.product.clone()
+            },
+            format!("{:04x}/{:04x}", i.usage_page, i.usage),
+            i.feature_len.to_string(),
+            if control { "yes" } else { "no" }.to_string(),
+            def.map_or_else(|| "unknown".to_string(), |d| d.name.clone()),
+        ]);
     }
-    if rows.is_empty() {
-        lines.push("No Razer HID interfaces found.".to_string());
-    }
-    Ok(Out::new(json!({ "interfaces": rows }), lines.join("\n")))
+    Ok(Out::one(t))
 }
 
 pub fn adopt(ctx: &Ctx<'_>, dry_run: bool) -> Result<Out> {
@@ -163,31 +168,42 @@ pub fn adopt(ctx: &Ctx<'_>, dry_run: bool) -> Result<Out> {
         return adopt_preview(ctx);
     }
     let a = synth::adopt_unknown(ctx.reg)?;
-    let mut lines: Vec<String> = a.skipped.iter().map(|s| format!("skipped {s}")).collect();
-    if a.adopted.is_empty() && a.skipped.is_empty() {
-        lines.push("nothing to adopt: every connected device is already known.".to_string());
+    let mut t = Table::new(&["RESULT", "PID", "NAME", "DETAIL"])
+        .title("adopt")
+        .when_empty("nothing to adopt: every connected device is already known.");
+    for s in &a.skipped {
+        t.push([
+            "skipped".to_string(),
+            String::new(),
+            String::new(),
+            s.clone(),
+        ]);
     }
     for d in &a.adopted {
-        lines.push(format!(
-            "adopted {} (pid {}) -> {}",
-            d.name,
+        t.push([
+            "adopted".to_string(),
             pid_hex(d.pid),
-            d.path.display()
-        ));
-        lines.push("  it is plain config now (devices/auto/): edit to refine; a curated devices/*.toml shadows it.".to_string());
+            d.name.clone(),
+            d.path.display().to_string(),
+        ]);
     }
-    let adopted: Vec<Value> =
-        a.adopted.iter().map(|d| json!({ "pid": pid_hex(d.pid), "name": d.name, "path": d.path.display().to_string() })).collect();
-    Ok(Out::new(
-        json!({ "adopted": adopted, "skipped": a.skipped, "dry_run": false }),
-        lines.join("\n"),
-    ))
+    let mut out = Out::one(t);
+    if !a.adopted.is_empty() {
+        out.notes(
+            "adopted devices",
+            &["it is plain config now (devices/auto/): edit to refine; a curated devices/*.toml shadows it.".to_string()],
+        );
+    }
+    Ok(out)
 }
 
-/// What adoption would write, without writing: probe each unknown pipe and print the definition.
+/// What adoption would write, without writing: probe each unknown pipe and show the definition.
 fn adopt_preview(ctx: &Ctx<'_>) -> Result<Out> {
     let unknown = ctx.reg.unknown()?;
-    let mut lines = Vec::new();
+    let mut summary = Table::new(&["PID", "NAME", "ROUND TRIP", "WOULD WRITE"])
+        .title("adopt (dry run)")
+        .right(2)
+        .when_empty("nothing to adopt: no unknown device answered.");
     let mut docs = Vec::new();
     for (info, _) in &unknown {
         let Ok(t) = n2_transport::open_path(&info.path) else {
@@ -196,22 +212,23 @@ fn adopt_preview(ctx: &Ctx<'_>) -> Result<Out> {
         let Some(s) = synth::synthesize(&*t, &SynthCtx::from_info(info)) else {
             continue;
         };
-        let text = synth::emit_toml(&s);
-        lines.push(format!(
-            "# pid {} - round trip ~{} ms - would write {}\n{text}",
+        summary.push([
             pid_hex(info.pid),
-            s.roundtrip_ms,
-            synth::auto_def_path(info.pid).display()
+            s.def.name.clone(),
+            format!("~{} ms", s.roundtrip_ms),
+            synth::auto_def_path(info.pid).display().to_string(),
+        ]);
+        docs.push(Table::lines(
+            format!("definition for pid {}", pid_hex(info.pid)),
+            "TOML",
+            synth::emit_toml(&s).trim_end(),
         ));
-        docs.push(json!({ "pid": pid_hex(info.pid), "name": s.def.name, "path": synth::auto_def_path(info.pid).display().to_string(), "toml": text }));
     }
-    if docs.is_empty() {
-        lines.push("nothing to adopt: no unknown device answered.".to_string());
+    let mut out = Out::one(summary);
+    for d in docs {
+        out.push(d);
     }
-    Ok(Out::new(
-        json!({ "adopted": docs, "skipped": [], "dry_run": true }),
-        lines.join("\n"),
-    ))
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -236,29 +253,23 @@ mod tests {
             pid: None,
         };
 
-        let l = list(&ctx).unwrap();
-        assert_eq!(l.json["devices"][0]["name"], "Razer Naga V2 Pro");
-        assert_eq!(l.json["devices"][0]["pid"], "00a7");
-        assert_eq!(l.json["devices"][0]["mode"], "wired");
-        assert_eq!(l.json["unknown"][0]["pid"], "1234");
+        let l = list(&ctx).unwrap().ascii();
         assert!(
-            l.text
-                .contains("new device Mystery Mouse (pid 1234): run `neuron2 adopt`"),
-            "{}",
-            l.text
+            l.contains("| Razer Naga V2 Pro | Aria     | 00a7 | wired |"),
+            "{l}"
         );
         assert!(
-            l.text
-                .contains("Razer Naga V2 Pro  [Aria]  pid=00a7  mode=wired"),
-            "{}",
-            l.text
+            l.contains("| Mystery Mouse | 1234 | run `neuron2 adopt` to learn it"),
+            "{l}"
         );
 
-        let d = discover(&ctx).unwrap();
-        assert_eq!(d.json["interfaces"].as_array().unwrap().len(), 2);
-        assert_eq!(d.json["interfaces"][0]["recognized"], true);
-        assert_eq!(d.json["interfaces"][1]["recognized"], false);
-        assert!(d.text.contains("unknown"), "{}", d.text);
+        let d = discover(&ctx).unwrap().ascii();
+        assert!(d.contains("| PID  | PRODUCT"), "{d}");
+        assert!(d.contains("| 00a7 |") && d.contains("| 1234 |"), "{d}");
+        assert!(
+            d.contains("unknown") && d.contains("Razer Naga V2 Pro"),
+            "{d}"
+        );
     }
 
     #[test]
@@ -270,21 +281,18 @@ mod tests {
             reg: &reg,
             pid: None,
         })
-        .unwrap();
-        assert_eq!(o.json["firmware"], "1.02");
-        assert_eq!(o.json["dpi"], json!({ "x": 800, "y": 800 }));
-        assert_eq!(o.json["polling_hz"], 1000);
-        assert_eq!(o.json["brightness"], 50);
-        assert_eq!(
-            o.json["battery"],
-            json!({ "percent": 80, "charging": false })
-        );
-        assert!(
-            o.text.contains("firmware: v1.02") && o.text.contains("battery:  80%"),
-            "{}",
-            o.text
-        );
-        assert!(o.json.get("device").is_none(), "one device: no index");
+        .unwrap()
+        .ascii();
+        for want in [
+            "| firmware   | v1.02",
+            "| dpi        | 800 x 800",
+            "| polling    | 1000 Hz",
+            "| brightness | 50%",
+            "| battery    | 80%",
+        ] {
+            assert!(o.contains(want), "{want}: {o}");
+        }
+        assert!(!o.contains("| device "), "one device: no index: {o}");
     }
 
     #[test]
@@ -292,23 +300,13 @@ mod tests {
         let _l = n2_testkit::lock();
         let reg = Registry::from_defs(vec![naga_def()]);
         let _g = n2_testkit::bus(&[Arc::new(naga_phantom())]);
-        let o = adopt(
-            &Ctx {
-                reg: &reg,
-                pid: None,
-            },
-            false,
-        )
-        .unwrap();
-        assert!(o.text.contains("nothing to adopt"), "{}", o.text);
-        let o = adopt(
-            &Ctx {
-                reg: &reg,
-                pid: None,
-            },
-            true,
-        )
-        .unwrap();
-        assert_eq!(o.json["dry_run"], true);
+        let ctx = Ctx {
+            reg: &reg,
+            pid: None,
+        };
+        let o = adopt(&ctx, false).unwrap().ascii();
+        assert!(o.contains("nothing to adopt"), "{o}");
+        let o = adopt(&ctx, true).unwrap().ascii();
+        assert!(o.contains("adopt (dry run)"), "{o}");
     }
 }
