@@ -144,6 +144,7 @@ name = "n2-testkit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "n2-data",
  "n2-transport",
  "n2-wire",
 ]
@@ -163,6 +164,7 @@ name = "n2-wire"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "n2-data",
 ]
 
 [[package]]

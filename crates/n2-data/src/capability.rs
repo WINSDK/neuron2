@@ -1,6 +1,9 @@
 //! Semantic device capabilities - the MEANING of a feature, decoupled from the per-device
 //! class/id opcodes (which live in the device TOMLs). [`crate::DeviceDef::supports`] resolves a
-//! capability to the registry command(s) it needs.
+//! capability to the registry command(s) it needs, through the ledger opcodes of
+//! [`Capability::ops`].
+
+use crate::ledger::{self, Op};
 
 /// A semantic device capability. Scope is onboard-only: DPI, polling, brightness, lighting,
 /// battery/storage reads and firmware button functions.
@@ -55,26 +58,35 @@ impl Capability {
         Capability::ButtonFunction,
     ];
 
-    /// The registry command name(s) this capability needs (all must be present).
+    /// The protocol opcodes this capability needs, all present in the definition under their
+    /// ledger name AND with the ledger's opcode. The single table behind
+    /// [`crate::DeviceDef::supports`] and the write gate's opcode checks.
     #[must_use]
-    pub fn required_commands(self) -> &'static [&'static str] {
+    pub fn ops(self) -> &'static [Op] {
         match self {
-            Capability::Dpi => &["dpi"],
-            Capability::SetDpi => &["set_dpi"],
+            Capability::Dpi => &[ledger::DPI_GET],
+            Capability::SetDpi => &[ledger::DPI_SET],
             // the configured list (04/86), the table stage reads and verifies use
-            Capability::DpiStages => &["dpi_stages_active"],
-            Capability::SetDpiStages => &["set_dpi_stages"],
-            Capability::Polling => &["polling_rate"],
-            Capability::SetPolling => &["set_polling"],
-            Capability::Polling2 => &["polling2"],
-            Capability::SetPolling2 => &["set_polling2"],
-            Capability::Brightness => &["brightness"],
-            Capability::SetBrightness => &["set_brightness"],
-            Capability::Battery => &["battery_level"],
-            Capability::Storage => &["storage_info"],
+            Capability::DpiStages => &[ledger::DPI_STAGES_ACTIVE_GET],
+            Capability::SetDpiStages => &[ledger::DPI_STAGES_SET],
+            Capability::Polling => &[ledger::POLLING_GET],
+            Capability::SetPolling => &[ledger::POLLING_SET],
+            Capability::Polling2 => &[ledger::POLLING2_GET],
+            Capability::SetPolling2 => &[ledger::POLLING2_SET],
+            Capability::Brightness => &[ledger::BRIGHTNESS_GET],
+            Capability::SetBrightness => &[ledger::BRIGHTNESS_SET],
+            Capability::Battery => &[ledger::BATTERY_LEVEL],
+            Capability::Storage => &[ledger::STORAGE_INFO],
             Capability::Lighting => &[],
-            Capability::ButtonFunction => &["set_button_function", "button_function"],
+            Capability::ButtonFunction => {
+                &[ledger::BUTTON_FUNCTION_SET, ledger::BUTTON_FUNCTION_GET]
+            }
         }
+    }
+
+    /// The registry command names this capability needs (the names of [`Capability::ops`]).
+    pub fn required_commands(self) -> impl Iterator<Item = &'static str> {
+        self.ops().iter().map(|o| o.name)
     }
 
     /// Whether the capability additionally requires a `[lighting]` block (a structural fact).
@@ -117,7 +129,7 @@ mod tests {
             assert_eq!(c.requires_lighting(), c == Capability::Lighting);
             assert!(labels.insert(c.label()), "duplicate label {}", c.label());
             if c != Capability::Lighting {
-                assert!(!c.required_commands().is_empty(), "{c:?} needs a command");
+                assert!(!c.ops().is_empty(), "{c:?} needs a command");
             }
         }
     }

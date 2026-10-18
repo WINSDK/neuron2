@@ -209,7 +209,7 @@ impl DeviceDef {
         {
             return true;
         }
-        cap.required_commands().iter().all(|c| self.has_command(c))
+        cap.required_commands().all(|c| self.has_command(c))
             && (!cap.requires_lighting() || self.lighting.is_some())
     }
 

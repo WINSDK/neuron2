@@ -9,9 +9,10 @@
 
 use crate::wire_exec::{self, PollPolicy};
 use anyhow::{Context, Result, bail};
+use n2_data::ledger;
 use n2_data::{CommandSpec, DeviceDef};
 use n2_transport::{DevicePath, HidDeviceInfo, Transport};
-use n2_wire::{ARGS_LEN, ledger};
+use n2_wire::ARGS_LEN;
 
 /// A setter command the gate wants sent: explicit transaction id (`None` = the definition default),
 /// opcode, data size and argument bytes. A borrowed view: built only to be read by

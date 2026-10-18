@@ -47,7 +47,7 @@ kind survives a bulk write.
 
 ## n2-data (implemented; pure models, serde only)
 
-`Capability` (14 variants, `ALL`, `required_commands()`, `requires_lighting()`, `label()`),
+`Capability` (14 variants, `ALL`, `ops()`, `required_commands()`, `requires_lighting()`, `label()`),
 `Store { Volatile, Persist }` (`byte()`, `from_persist`, `is_persist`; "plane" in docs), `ButtonSlot { Direct, Onboard(1..=5) }`
 (`byte()`, `from_byte`; the button-function profile a record is READ from, D2), `DpiStage { x, y }`
 (`symmetric`), `Rgb` (`new/scale/from_hex/to_hex`, `BLACK/WHITE`), and the device definition model
@@ -56,6 +56,13 @@ deserialized from `devices/*.toml`: `DeviceDef`, `CommandSpec`, `Mode`, `Control
 `DeviceDef` queries: `product_ids`, `owned_event_pids`, `mode_for`, `command`, `has_command`,
 `matches_control_parts(usage_page, usage, feature_len)`, `supports(Capability)`, `capabilities()`,
 `is_operable`, `side_plate_label`, `button(id)`.
+`ledger` (moved from n2-wire, D6): every opcode as `const X: Op { name, class, id, size, confidence }` - the name is the
+definition's command name (`FIRMWARE_VERSION, SERIAL, DEVICE_MODE_GET/SET, POLLING_GET/SET, POLLING2_GET/SET, DPI_GET/SET,
+DPI_STAGES_GET, DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, BUTTON_FUNCTION_SET/GET, BUTTON_TABLE_GET, BRIGHTNESS_GET/SET,
+BATTERY_LEVEL, CHARGING_STATUS, STORAGE_*`), `ALL`, `by_name`, `MODE_NORMAL=0`, `MODE_DRIVER=3`. `BUTTON_TABLE_GET` (02/84)
+is only `Documented`, not hardware-confirmed. `Capability::ops() -> &[Op]` keys it by capability: the ONE table behind
+`required_commands()` (derived: the ops' names), `DeviceDef::supports` and the gate's `require(cap)` (supports + every op
+defined with exactly the ledger opcode).
 Dropped from the original: `dialect`, `events`/`EventMap`, `side_plate_binds` (unknown TOML keys are
 ignored by serde, so old files still load). Scroll-stage and game-mode capabilities are out of scope.
 If you need another shared pure type, ask for it in n2-data rather than creating a cross-dependency.
@@ -82,13 +89,9 @@ If you need another shared pure type, ask for it in n2-data rather than creating
 `with_args(tx,class,id,size,&[u8])`, `to_buf() -> [u8;91]` (CRC filled), `from_buf(&[u8;91])`, `status()`;
 `crc(&[u8;91])`, `reply_status(&[u8], class, id) -> Option<Status>` (echo filter),
 `razer_reply_status(&[u8;91], tx, class, id) -> Option<Status>` (validates report id, tx, size, CRC, reserved byte;
-USE THIS for razer replies). `ledger`: every opcode as `const X: Op { name, class, id, size, confidence }`
-(`FIRMWARE_VERSION, DEVICE_MODE_GET/SET, POLLING_GET/SET, POLLING2_GET/SET, DPI_GET/SET, DPI_STAGES_GET,
-DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, BUTTON_FUNCTION_SET/GET, BUTTON_TABLE_GET, BRIGHTNESS_GET/SET,
-BATTERY_LEVEL, CHARGING_STATUS, STORAGE_*`), `ALL`, `by_name`, `MODE_NORMAL=0`, `MODE_DRIVER=3`.
+USE THIS for razer replies). The protocol ledger moved to `n2_data::ledger` (REFACTOR_PLAN D6).
 `hex::{to_hex (lowercase, contiguous), to_hex_spaced (uppercase, spaced; diagnostics), from_hex -> Option<Vec<u8>>}`: the one
 hex codec (REFACTOR_PLAN D4).
-Note `BUTTON_TABLE_GET` (02/84) is only `Documented`, not hardware-confirmed.
 
 ## n2-transport (implemented)
 

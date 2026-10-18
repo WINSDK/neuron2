@@ -203,3 +203,15 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   profile with `--persist` while every other write defaults to onboard with `--volatile`; flipping
   bind to "default onboard" would make every bind report a persist C1 does not deliver. Both are
   documented in docs/CLI.md (Writes, bind, Known limits).
+- D6: done. The ledger moved from n2-wire to `n2_data::ledger` (n2-data sits below every user,
+  and `Capability` lives there; n2-wire keeps a test that every op fits the report body). Each
+  capability names its ops (`Capability::ops`); `required_commands()` is derived from them
+  (ledger names are the definition's command names), so `DeviceDef::supports` and the gate read
+  one table. The gate's `spec(name, Some(op))` pairs became `spec(&op)` (looked up by
+  `op.name`) and `require(cap)` = supports + every op of `cap` defined with exactly the ledger
+  opcode; `set_dpi` now requires `SetDpi` + `Dpi`, stages `SetDpiStages` + `DpiStages`, polling
+  `SetPolling(2)` + `Polling(2)`, buttons `ButtonFunction`. Behaviour difference: a definition
+  missing a GETTER now fails with "does not support DPI (read)" (kind `Unsupported`) instead of
+  "has no 'dpi' command" (also `Unsupported`). `read.rs` uses `ledger::X.name` instead of
+  string literals. The CLI's `Need::{Cap, AnyOf}` stays (it is a selection rule over
+  capabilities, not another vocabulary). Lighting commands are per-definition and stay by name.

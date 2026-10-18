@@ -13,5 +13,6 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+n2-data.workspace = true
 n2-wire.workspace = true
 n2-transport = { workspace = true, features = ["mock"] }

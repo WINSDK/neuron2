@@ -721,7 +721,7 @@ mod tests {
     fn catalog_setters_agree_with_the_ledger() {
         for e in CATALOG {
             for s in e.setters {
-                let op = n2_wire::ledger::by_name(s.name).unwrap();
+                let op = n2_data::ledger::by_name(s.name).unwrap();
                 assert_eq!(
                     (op.class, op.id, op.size),
                     (s.class, s.id, s.size),
@@ -729,7 +729,7 @@ mod tests {
                     s.name
                 );
             }
-            let g = n2_wire::ledger::by_name(e.name);
+            let g = n2_data::ledger::by_name(e.name);
             if let Some(g) = g.filter(|g| g.is_getter() && e.class != 0x03) {
                 assert_eq!(
                     (g.class, g.id, g.size),

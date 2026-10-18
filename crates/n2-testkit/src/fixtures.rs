@@ -2,7 +2,7 @@
 //! writable registers behave like the firmware's.
 
 use crate::MockDevice;
-use n2_wire::ledger::{
+use n2_data::ledger::{
     BRIGHTNESS_GET, BRIGHTNESS_SET, BUTTON_FUNCTION_GET, BUTTON_FUNCTION_SET, DEVICE_MODE_GET,
     DEVICE_MODE_SET, DPI_GET, DPI_SET, DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, Op, POLLING_GET,
     POLLING_SET,

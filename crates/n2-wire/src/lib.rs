@@ -1,14 +1,13 @@
 #![forbid(unsafe_code)]
 
 //! The Razer vendor wire format: the 90-byte `razer_report`, its CRC, and status codes, plus the
-//! protocol ledger of known opcodes ([`ledger`]).
+//! protocol ledger of known opcodes lives in `n2_data::ledger`.
 //!
 //! Framing (verified live): a HID *feature report* of 91 bytes = 1 report-id byte (0x00)
 //! followed by the 90-byte report. CRC = XOR of report bytes [2..=87], i.e. buffer
 //! bytes [3..=88], stored at buffer[89]. Reserved trailing byte = 0.
 
 pub mod hex;
-pub mod ledger;
 
 /// Length of the on-wire report (excludes the leading HID report-id byte).
 pub const REPORT_LEN: usize = 90;
@@ -299,6 +298,13 @@ mod tests {
             if len <= 8 {
                 assert_eq!(r, None);
             }
+        }
+    }
+
+    #[test]
+    fn every_ledger_opcode_fits_the_report_body() {
+        for o in n2_data::ledger::ALL {
+            assert!(usize::from(o.size) <= ARGS_LEN, "{}", o.name);
         }
     }
 }

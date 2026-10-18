@@ -1,6 +1,8 @@
 //! The protocol ledger: every `(class, id, size)` opcode neuron2 speaks, named once, with its
-//! confidence. Device TOMLs still carry the per-device command map; this is the code-side home
-//! so writes/lighting/bindings never re-derive a magic number.
+//! confidence. The name IS the device definition's command name for that opcode. Device TOMLs
+//! still carry the per-device command map; this is the code-side home so writes and reads never
+//! re-derive a magic number, and [`crate::Capability::ops`] keys it by capability (one table for
+//! "what a capability needs" and "what opcode that must be").
 //!
 //! Setter ids have the high bit clear, the matching getter is `id | 0x80`.
 
@@ -121,7 +123,6 @@ mod tests {
                 o.class,
                 o.id
             );
-            assert!(usize::from(o.size) <= crate::ARGS_LEN);
         }
     }
 

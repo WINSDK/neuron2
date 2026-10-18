@@ -33,11 +33,11 @@ use crate::device::SetterCall;
 use crate::{ButtonRecord, Device, read};
 use anyhow::{Context, Result, bail, ensure};
 use lightwire::LightReport;
+use n2_data::ledger::{self, Op};
 use n2_data::{
     ButtonSlot, Capability, CommandSpec, DpiStage, ErrorKind, LightingProtocol, Rgb, Store, Subject,
 };
 use n2_wire::hex::to_hex_spaced;
-use n2_wire::ledger::{self, Op};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -123,25 +123,31 @@ impl<'a> WriteGate<'a> {
         self.take_custody()
     }
 
-    /// The registry command `name`, which must exist and (when `op` is given) carry exactly the
-    /// ledger opcode. A definition names a command only to say the device has it.
-    fn spec(&self, name: &str, op: Option<Op>) -> Result<&CommandSpec> {
+    /// The definition's command for ledger opcode `op` (looked up by the op's name), which must
+    /// exist and carry exactly the ledger opcode. A definition names a command only to say the
+    /// device has it.
+    fn spec(&self, op: &Op) -> Result<&CommandSpec> {
         let def = &self.device.def;
-        let c = def.command(name).with_context(|| {
-            ErrorKind::Unsupported.error(format!("device '{}' has no '{name}' command", def.name))
-        })?;
-        if let Some(op) = op {
-            ensure!(
-                (c.class, c.id) == (op.class, op.id),
-                "'{}' definition maps '{name}' to {:#04x}/{:#04x}, not the protocol's {:#04x}/{:#04x}; refusing",
-                def.name,
-                c.class,
-                c.id,
-                op.class,
-                op.id
-            );
-        }
+        let c = self.named(op.name)?;
+        ensure!(
+            (c.class, c.id) == (op.class, op.id),
+            "'{}' definition maps '{}' to {:#04x}/{:#04x}, not the protocol's {:#04x}/{:#04x}; refusing",
+            def.name,
+            op.name,
+            c.class,
+            c.id,
+            op.class,
+            op.id
+        );
         Ok(c)
+    }
+
+    /// The definition's command `name` (no ledger opcode to check: e.g. `lighting_state`).
+    fn named(&self, name: &str) -> Result<&CommandSpec> {
+        let def = &self.device.def;
+        def.command(name).with_context(|| {
+            ErrorKind::Unsupported.error(format!("device '{}' has no '{name}' command", def.name))
+        })
     }
 
     /// Issue a ledger setter with `args`.
@@ -230,8 +236,7 @@ impl<'a> WriteGate<'a> {
     pub fn set_dpi(&self, x: u16, y: u16, store: Store) -> Result<()> {
         payload::check_dpi(x, y)?;
         self.require(Capability::SetDpi)?;
-        self.spec("set_dpi", Some(ledger::DPI_SET))?;
-        self.spec("dpi", Some(ledger::DPI_GET))?;
+        self.require(Capability::Dpi)?;
         self.begin()?;
         for &plane in planes(store) {
             self.send(ledger::DPI_SET, &payload::dpi_args(x, y, plane))
@@ -251,8 +256,10 @@ impl<'a> WriteGate<'a> {
         // too long, out of range) fails without having written.
         payload::build_dpi_stages_payload(stages, active, store)?;
         self.require(Capability::SetDpiStages)?;
-        self.spec("set_dpi_stages", Some(ledger::DPI_STAGES_SET))?;
-        let getter = self.spec("dpi_stages_active", Some(ledger::DPI_STAGES_ACTIVE_GET)).context(
+        let getter = self
+            .require(Capability::DpiStages)
+            .and_then(|()| self.spec(&ledger::DPI_STAGES_ACTIVE_GET))
+            .context(
             "no read-back for the configured stage list (0x04/0x86); refusing an unverifiable stage write",
         )?;
         self.begin()?;
@@ -281,8 +288,8 @@ impl<'a> WriteGate<'a> {
     /// (no silent snapping). Verified by read-back.
     pub fn set_polling_hz(&self, hz: u32) -> Result<u32> {
         let def = &self.device.def;
-        let legacy = def.supports(Capability::SetPolling) && def.has_command("polling_rate");
-        let hires = def.supports(Capability::SetPolling2) && def.has_command("polling2");
+        let legacy = def.supports(Capability::SetPolling) && def.supports(Capability::Polling);
+        let hires = def.supports(Capability::SetPolling2) && def.supports(Capability::Polling2);
         let use_legacy = hz <= 1000 && legacy;
         if !use_legacy && !hires {
             if hz > 1000 {
@@ -302,8 +309,8 @@ impl<'a> WriteGate<'a> {
                     "{hz} Hz is not a polling tier (125, 250, 500, 1000)"
                 ))
             })?;
-            self.spec("set_polling", Some(ledger::POLLING_SET))?;
-            self.spec("polling_rate", Some(ledger::POLLING_GET))?;
+            self.require(Capability::SetPolling)?;
+            self.require(Capability::Polling)?;
             self.begin()?;
             self.send(ledger::POLLING_SET, &[div])
                 .context("polling write (0x00/0x05) was not accepted")?;
@@ -316,8 +323,8 @@ impl<'a> WriteGate<'a> {
                     "{hz} Hz is not a hi-res polling tier (125, 250, 500, 1000, 2000, 4000, 8000)"
                 ))
             })?;
-            self.spec("set_polling2", Some(ledger::POLLING2_SET))?;
-            self.spec("polling2", Some(ledger::POLLING2_GET))?;
+            self.require(Capability::SetPolling2)?;
+            self.require(Capability::Polling2)?;
             self.begin()?;
             self.send(ledger::POLLING2_SET, &[0x00, code])
                 .context("hi-res polling write (0x00/0x40) was not accepted")?;
@@ -338,14 +345,14 @@ impl<'a> WriteGate<'a> {
         ensure!(pct <= 100, "brightness {pct} is not a percentage (0..=100)");
         let def = &self.device.def;
         ensure!(
-            def.has_command("brightness"),
+            def.has_command(ledger::BRIGHTNESS_GET.name),
             "brightness write on '{}' has no read-back getter",
             def.name
         );
         let level = payload::brightness_level(pct);
-        if def.has_command("set_brightness") {
-            self.spec("set_brightness", Some(ledger::BRIGHTNESS_SET))?;
-            self.spec("brightness", Some(ledger::BRIGHTNESS_GET))?;
+        if def.has_command(ledger::BRIGHTNESS_SET.name) {
+            self.spec(&ledger::BRIGHTNESS_SET)?;
+            self.spec(&ledger::BRIGHTNESS_GET)?;
             self.begin()?;
             for &plane in planes(store) {
                 let prefix = [plane.byte(), read::MATRIX_BRIGHTNESS_REGION];
@@ -410,8 +417,6 @@ impl<'a> WriteGate<'a> {
         );
         let def = &self.device.def;
         self.require(Capability::ButtonFunction)?;
-        self.spec("set_button_function", Some(ledger::BUTTON_FUNCTION_SET))?;
-        self.spec("button_function", Some(ledger::BUTTON_FUNCTION_GET))?;
         ensure!(
             def.button(button).is_some(),
             ErrorKind::BadInput(Subject::Button).error(format!(
@@ -521,7 +526,7 @@ impl<'a> WriteGate<'a> {
 
     /// A lighting write must be verifiable BEFORE it is made.
     fn require_lighting_state(&self) -> Result<()> {
-        self.spec("lighting_state", None)
+        self.named("lighting_state")
             .map(|_| ())
             .context("no lighting-state getter to verify a lighting write against; refusing")
     }
@@ -538,7 +543,7 @@ impl<'a> WriteGate<'a> {
             .as_ref()
             .map(|l| l.protocol)
             .context("device has no lighting block")?;
-        let cmd = self.spec("lighting_state", None)?;
+        let cmd = self.named("lighting_state")?;
         let got = self
             .device
             .exec(cmd)
@@ -553,6 +558,8 @@ impl<'a> WriteGate<'a> {
         Ok(())
     }
 
+    /// The device supports `cap`, and every opcode `cap` needs ([`Capability::ops`]) is defined
+    /// with exactly the ledger's opcode.
     fn require(&self, cap: Capability) -> Result<()> {
         let def = &self.device.def;
         ensure!(
@@ -563,6 +570,9 @@ impl<'a> WriteGate<'a> {
                 cap.label()
             ))
         );
+        for op in cap.ops() {
+            self.spec(op)?;
+        }
         Ok(())
     }
 }

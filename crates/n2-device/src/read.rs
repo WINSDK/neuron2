@@ -4,8 +4,9 @@
 
 use crate::Device;
 use anyhow::{Result, bail, ensure};
+use n2_data::ledger;
 use n2_data::{ButtonSlot, DpiStage, ErrorKind, Store};
-use n2_wire::{ARGS_LEN, ledger};
+use n2_wire::ARGS_LEN;
 
 /// Per-stage record stride in the DPI stage table body: `{stage_id, X_hi, X_lo, Y_hi, Y_lo, 0, 0}`.
 pub const DPI_STAGE_STRIDE: usize = 7;
@@ -22,13 +23,13 @@ pub struct ButtonRecord(pub [u8; 7]);
 
 /// Firmware version, e.g. `1.02`.
 pub fn firmware(dev: &Device) -> Result<String> {
-    let a = dev.run("firmware_version")?;
+    let a = dev.run(ledger::FIRMWARE_VERSION.name)?;
     Ok(format!("{}.{:02}", a[0], a[1]))
 }
 
 /// The unit serial: the leading run of printable ASCII.
 pub fn serial(dev: &Device) -> Result<String> {
-    Ok(printable_prefix(&dev.run("serial")?))
+    Ok(printable_prefix(&dev.run(ledger::SERIAL.name)?))
 }
 
 /// The leading run of printable ASCII in a reply body (how serial strings are framed).
@@ -41,7 +42,7 @@ pub(crate) fn printable_prefix(a: &[u8]) -> String {
 
 /// Battery charge as a percentage (the device reports 0..=255 in byte 1).
 pub fn battery_percent(dev: &Device) -> Result<u8> {
-    let a = dev.run("battery_level")?;
+    let a = dev.run(ledger::BATTERY_LEVEL.name)?;
     Ok(((u32::from(a[1]) * 100 + 127) / 255) as u8)
 }
 
@@ -49,13 +50,14 @@ pub fn battery_percent(dev: &Device) -> Result<u8> {
 /// reads as not charging.
 pub fn battery(dev: &Device) -> Result<(u8, bool)> {
     let pct = battery_percent(dev)?;
-    let charging = dev.def.has_command("charging_status") && charging(dev).unwrap_or(false);
+    let charging =
+        dev.def.has_command(ledger::CHARGING_STATUS.name) && charging(dev).unwrap_or(false);
     Ok((pct, charging))
 }
 
 /// Whether the device is charging (byte 1 of `07/84`).
 pub fn charging(dev: &Device) -> Result<bool> {
-    Ok(dev.run("charging_status")?[1] != 0)
+    Ok(dev.run(ledger::CHARGING_STATUS.name)?[1] != 0)
 }
 
 /// The device mode byte (`0x00` firmware, `0x03` driver).
@@ -75,7 +77,7 @@ pub fn dpi(dev: &Device) -> Result<(u16, u16)> {
 
 /// Current sensitivity `(x, y)` from the given plane. Reply: `[varstore, X_hi, X_lo, Y_hi, Y_lo]`.
 pub fn dpi_in(dev: &Device, store: Store) -> Result<(u16, u16)> {
-    let a = dev.run_args("dpi", &[store.byte()])?;
+    let a = dev.run_args(ledger::DPI_GET.name, &[store.byte()])?;
     ensure!(
         a[0] == store.byte(),
         "DPI read asked the {store:?} plane but the device answered varstore {:#04x}",
@@ -144,7 +146,7 @@ pub fn dpi_stages(dev: &Device, store: Store) -> Result<DpiTable> {
 
 /// Legacy polling rate in Hz: the device reports a divisor of 1000.
 pub fn polling_hz(dev: &Device) -> Result<u32> {
-    let div = u32::from(dev.run("polling_rate")?[0]);
+    let div = u32::from(dev.run(ledger::POLLING_GET.name)?[0]);
     Ok(1000u32.checked_div(div).unwrap_or(0))
 }
 
@@ -166,7 +168,7 @@ pub fn polling2_code_to_hz(code: u8) -> u32 {
 /// Hi-res polling rate, when the device has that command and reports a known code.
 #[must_use]
 pub fn polling_hz_hires(dev: &Device) -> Option<u32> {
-    let hz = polling2_code_to_hz(dev.run("polling2").ok()?[0]);
+    let hz = polling2_code_to_hz(dev.run(ledger::POLLING2_GET.name).ok()?[0]);
     (hz > 0).then_some(hz)
 }
 
@@ -179,7 +181,7 @@ pub fn polling_rate(dev: &Device) -> Result<u32> {
     if let Some(hz) = polling_hz_hires(dev) {
         return Ok(hz);
     }
-    if !dev.def.has_command("polling_rate") {
+    if !dev.def.has_command(ledger::POLLING_GET.name) {
         bail!(ErrorKind::Unsupported.error(format!(
             "device '{}' cannot report its polling rate",
             dev.def.name
@@ -191,17 +193,20 @@ pub fn polling_rate(dev: &Device) -> Result<u32> {
 /// Lighting brightness as a percentage (reply byte 2 is raw 0..=255), from the getter's own
 /// arguments (the live plane on matrix devices).
 pub fn brightness_percent(dev: &Device) -> Result<u8> {
-    Ok(level_to_percent(dev.run("brightness")?[2]))
+    Ok(level_to_percent(dev.run(ledger::BRIGHTNESS_GET.name)?[2]))
 }
 
 /// Lighting brightness from `store`'s plane. Matrix devices (a top-level `set_brightness`) keep
 /// one value per plane, addressed `[varstore, region]`; a legacy board keeps a single value, so
 /// `store` does not apply there and the getter's own arguments are used.
 pub fn brightness_percent_in(dev: &Device, store: Store) -> Result<u8> {
-    if !dev.def.has_command("set_brightness") {
+    if !dev.def.has_command(ledger::BRIGHTNESS_SET.name) {
         return brightness_percent(dev);
     }
-    let a = dev.run_args("brightness", &[store.byte(), MATRIX_BRIGHTNESS_REGION])?;
+    let a = dev.run_args(
+        ledger::BRIGHTNESS_GET.name,
+        &[store.byte(), MATRIX_BRIGHTNESS_REGION],
+    )?;
     ensure!(
         a[0] == store.byte(),
         "brightness read asked the {store:?} plane but the device answered varstore {:#04x}",
@@ -244,7 +249,7 @@ impl Storage {
 
 /// Read the storage pool: `[vs, MaxMacros, MaxStorage(4 BE), Avail(4 BE), Recycle(4 BE)]`.
 pub fn storage(dev: &Device) -> Result<Storage> {
-    let a = dev.run("storage_info")?;
+    let a = dev.run(ledger::STORAGE_INFO.name)?;
     Ok(Storage {
         max_macros: a[1],
         max_bytes: u32::from_be_bytes([a[2], a[3], a[4], a[5]]),

@@ -13,3 +13,6 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+
+[dev-dependencies]
+n2-data.workspace = true

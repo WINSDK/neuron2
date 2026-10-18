@@ -518,7 +518,7 @@ mod tests {
             for (name, c) in &d.commands {
                 // (the legacy 0x03 brightness is a different era's spelling of the same name)
                 let legacy_alias = name == "brightness" && c.class == 0x03;
-                if let Some(op) = n2_wire::ledger::by_name(name).filter(|_| !legacy_alias) {
+                if let Some(op) = n2_data::ledger::by_name(name).filter(|_| !legacy_alias) {
                     assert_eq!((c.class, c.id), (op.class, op.id), "{}::{name}", d.name);
                 }
             }
