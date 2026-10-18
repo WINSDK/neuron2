@@ -545,6 +545,27 @@ fn a_lighting_write_that_does_not_land_is_not_trusted() {
 }
 
 #[test]
+fn lighting_verification_follows_the_declared_protocol_not_the_getter_class() {
+    let _l = n2_testkit::lock();
+    // A matrix def whose lighting_state getter is not class 0x0F: the exact effect-byte check
+    // still applies, so a state that is merely non-zero is not taken as success.
+    let mut def = naga_def();
+    let state = def.commands.get_mut("lighting_state").unwrap();
+    (state.class, state.id) = (0x03, 0x88);
+    let m = Arc::new(
+        MockDevice::razer(0xA7, "x")
+            .answering(0x0F, 2, &[])
+            .answering(0x03, 0x88, &[0, 4, 0x07, 9, 9]),
+    );
+    let d = over(def, 0xA7, &m);
+    let e = WriteGate::new(&d)
+        .unwrap()
+        .set_static_colour(Rgb::WHITE, Store::Volatile)
+        .unwrap_err();
+    assert!(e.to_string().contains("VERIFY FAILED on lighting"), "{e}");
+}
+
+#[test]
 fn lighting_writes_need_a_verifier_before_they_are_made() {
     let _l = n2_testkit::lock();
     let m = naga_mock();

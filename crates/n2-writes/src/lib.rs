@@ -519,18 +519,25 @@ impl<'a> WriteGate<'a> {
     /// Did the last lighting write land? MATRIX state is `[varstore, led, effect, ...]`: the effect
     /// byte is compared exactly. LEGACY state has no clean effect byte, so verification is COARSE:
     /// an all-zero state means nothing is lit (the write no-op'd); any nonzero byte means it did.
+    /// The dialect comes from the definition's `[lighting] protocol`, not from the getter's class.
     fn verify_lit(&self, expected_effect: u8) -> Result<()> {
+        let protocol = self
+            .device
+            .def
+            .lighting
+            .as_ref()
+            .map(|l| l.protocol)
+            .context("device has no lighting block")?;
         let cmd = self.spec("lighting_state", None)?;
         let got = self
             .device
             .exec(cmd)
             .context("lighting-state read-back failed")?;
-        let landed = if cmd.class == 0x0F {
-            got[2] == expected_effect
-        } else {
-            got[..usize::from(cmd.size).clamp(1, got.len())]
+        let landed = match protocol {
+            LightingProtocol::Matrix => got[2] == expected_effect,
+            LightingProtocol::Legacy => got[..usize::from(cmd.size).clamp(1, got.len())]
                 .iter()
-                .any(|&b| b != 0)
+                .any(|&b| b != 0),
         };
         ensure!(
             landed,

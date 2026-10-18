@@ -110,3 +110,5 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   getter the read uses) instead of `dpi_stages` (04/83). Both built-ins are unaffected (the Naga
   has both, the BlackWidow neither); a synthesized def whose 04/86 probe did not answer no longer
   claims stage reads.
+- C6: done. `verify_lit` picks exact (matrix) or coarse (legacy) verification from
+  `LightingDef::protocol`; a test pins a matrix def with a non-0x0F `lighting_state` getter.
