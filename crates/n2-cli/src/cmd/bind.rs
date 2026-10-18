@@ -5,10 +5,10 @@ use crate::cli::BindCmd;
 use crate::out::{Out, add_line, pid_hex, table};
 use crate::spec;
 use anyhow::{Result, bail};
-use n2_bindings::{BindingSet, Button, decode, encode, read_record, record};
 use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_device::{Intent, Need};
+use n2_settings::bindings::{BindingSet, Button, decode, encode, read_record, record};
 use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {

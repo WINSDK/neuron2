@@ -1,9 +1,9 @@
-use n2_bindings::BindingSet;
+use crate::Look;
+use crate::bindings::BindingSet;
 use n2_data::{Capability, DeviceDef};
 use n2_device::writes::payload::{
     DPI_MAX, DPI_MIN, HIRES_POLLING_HZ as POLLING_RATES, MAX_DPI_STAGES,
 };
-use n2_lighting::Look;
 use serde::{Deserialize, Serialize};
 
 /// A saved bundle of settings. Every field is optional: a profile only touches what it sets.
@@ -73,7 +73,7 @@ impl Profile {
         }
         if let Some(set) = &self.bindings {
             for (b, o) in &set.binds {
-                if matches!(o, n2_bindings::Output::Key { usage: 0, .. }) {
+                if matches!(o, crate::bindings::Output::Key { usage: 0, .. }) {
                     out.push(format!("button {b}: key usage 0 is not a key"));
                 }
             }
@@ -186,11 +186,6 @@ pub(crate) fn sanitize(name: &str) -> String {
         .collect()
 }
 
-const WINDOWS_DEVICE_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
-
 /// Why this name cannot be a profile, or `None` if it is fine. One check for every naming entry
 /// point.
 #[must_use]
@@ -204,7 +199,7 @@ pub fn name_conflict(name: &str) -> Option<String> {
     if !stem.chars().any(char::is_alphanumeric) {
         return Some("that name has no letters or digits to file it under".into());
     }
-    if WINDOWS_DEVICE_NAMES.contains(&stem.as_str()) {
+    if n2_fs::names::is_reserved(&stem) {
         return Some(format!("windows won't let a file be called '{trimmed}'"));
     }
     if stem.len() > 120 {
@@ -217,7 +212,7 @@ pub fn name_conflict(name: &str) -> Option<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub(crate) mod tests {
     use super::*;
-    use n2_bindings::{Button, Output};
+    use crate::bindings::{Button, Output};
     use n2_data::{
         ButtonSpec, CommandSpec, ControlInterface, Custody, DefOrigin, LightingDef,
         LightingProtocol, Mode, Rgb,

@@ -6,7 +6,7 @@
 //! data bytes below follow the documented layout and are UNVERIFIED (see
 //! [`Output::is_hardware_verified`]).
 
-use crate::{Button, DpiStep, MouseButton, Output};
+use crate::bindings::{Button, DpiStep, MouseButton, Output};
 use anyhow::Result;
 use n2_device::{ButtonRecord, Device};
 

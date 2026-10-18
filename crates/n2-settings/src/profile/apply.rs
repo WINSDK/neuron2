@@ -1,5 +1,5 @@
-use crate::Profile;
-use crate::backup::{Backup, now_unix};
+use crate::profile::Profile;
+use crate::profile::backup::{Backup, now_unix};
 use anyhow::{Result, bail};
 use n2_data::{DeviceDef, DpiStage, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
@@ -186,7 +186,7 @@ impl Profile {
                 } else {
                     "per-key look"
                 };
-                let mut s = format!("{what} {}", crate::profile::look_text(l));
+                let mut s = format!("{what} {}", crate::profile::model::look_text(l));
                 if store.is_persist() && !got.persisted {
                     s.push_str(" (live only; this look cannot be persisted on this device)");
                 }
@@ -207,7 +207,7 @@ impl Profile {
     fn apply_bindings(
         &self,
         gate: &WriteGate<'_>,
-        set: &n2_bindings::BindingSet,
+        set: &crate::bindings::BindingSet,
         store: Store,
         opts: &ApplyOptions,
         r: &mut ApplyReport,
@@ -252,7 +252,7 @@ fn join(v: &[u16]) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::profile::tests::{full_def, sample};
+    use crate::profile::model::tests::{full_def, sample};
 
     #[test]
     fn plan_lists_every_write_without_a_device() {

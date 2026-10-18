@@ -12,11 +12,10 @@ bundled into named profiles. Windows (native HID) and Linux (hidraw).
 
 ## Layout
 
-11 crates under `crates/`, dependencies pointing strictly downward:
+8 crates under `crates/`, dependencies pointing strictly downward:
 
 ```
-n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes)
-                                                      -> n2-lighting, n2-bindings -> n2-profile -> n2-cli
+n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes) -> n2-settings -> n2-cli
 n2-testkit (dev only)
 ```
 

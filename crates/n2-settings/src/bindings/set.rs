@@ -1,5 +1,5 @@
-use crate::record::{self, decode, encode, read_record};
-use crate::{Button, Output};
+use crate::bindings::record::{self, decode, encode, read_record};
+use crate::bindings::{Button, Output};
 use anyhow::{Context, Result, bail};
 use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{Device, WriteGate};
@@ -355,7 +355,7 @@ impl BindingSet {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::{DpiStep, MouseButton};
+    use crate::bindings::{DpiStep, MouseButton};
     use n2_data::{ButtonSpec, CommandSpec, ControlInterface, Custody, DefOrigin, Mode};
 
     fn def(with_cmds: bool) -> DeviceDef {

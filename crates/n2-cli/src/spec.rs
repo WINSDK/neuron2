@@ -6,8 +6,9 @@
 
 use crate::out::Out;
 use anyhow::{Context, Result, bail};
-use n2_bindings::{Button, DpiStep, MouseButton, Output, key};
 use n2_data::{ErrorKind, Rgb, Subject};
+use n2_settings::bindings::key;
+use n2_settings::{Button, DpiStep, MouseButton, Output};
 use serde_json::json;
 
 /// A device pid typed as hex, with or without `0x`.

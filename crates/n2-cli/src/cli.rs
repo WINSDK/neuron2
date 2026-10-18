@@ -2,8 +2,8 @@
 
 use crate::spec::{self, Topic};
 use clap::{Args, Parser, Subcommand};
-use n2_bindings::Button;
 use n2_device::writes::payload::{DPI_MAX, DPI_MIN, MAX_DPI_STAGES};
+use n2_settings::Button;
 
 /// The DPI range the writer accepts, as a clap range.
 fn dpi_range() -> std::ops::RangeInclusive<i64> {

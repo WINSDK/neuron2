@@ -1,4 +1,4 @@
-use crate::key;
+use crate::bindings::key;
 use anyhow::{Error, bail};
 use n2_data::{ErrorKind, Subject};
 use std::fmt;

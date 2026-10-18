@@ -9,9 +9,9 @@ use anyhow::{Context, Result, bail};
 use n2_data::{Capability, ErrorKind, Store, Subject};
 use n2_device::Device;
 use n2_device::{Intent, Need};
-use n2_profile::{
-    ApplyOptions, Profile, ProfileEntry, ProfileStore, active, backup::Backup, backup::now_unix,
-    migrate, name_conflict, set_active,
+use n2_settings::{
+    ApplyOptions, Profile, ProfileEntry, ProfileStore, active, name_conflict,
+    profile::backup::Backup, profile::backup::now_unix, profile::migrate, set_active,
 };
 use serde_json::{Value, json};
 

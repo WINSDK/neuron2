@@ -1,7 +1,5 @@
-# neuron2 - a CLI-only, onboard-only, finely split derivative of Neuron.
-#
 # Dependency direction (downward only):
-#   data -> fs -> wire -> transport -> device (incl. writes) -> lighting/bindings -> profile -> cli
+#   data -> fs -> wire -> transport -> device (incl. writes) -> settings -> cli
 [workspace]
 resolver = "2"
 members = [
@@ -10,9 +8,7 @@ members = [
     "crates/n2-wire",
     "crates/n2-transport",
     "crates/n2-device",
-    "crates/n2-lighting",
-    "crates/n2-bindings",
-    "crates/n2-profile",
+    "crates/n2-settings",
     "crates/n2-cli",
     "crates/n2-testkit",
 ]
@@ -40,9 +36,7 @@ n2-fs = { path = "crates/n2-fs" }
 n2-wire = { path = "crates/n2-wire" }
 n2-transport = { path = "crates/n2-transport" }
 n2-device = { path = "crates/n2-device" }
-n2-lighting = { path = "crates/n2-lighting" }
-n2-bindings = { path = "crates/n2-bindings" }
-n2-profile = { path = "crates/n2-profile" }
+n2-settings = { path = "crates/n2-settings" }
 n2-testkit = { path = "crates/n2-testkit" }
 
 # panic = "unwind" (not abort): Drop guards (device handles, gated-write restore) must run

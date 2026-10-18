@@ -1,5 +1,5 @@
-use crate::{Loaded, Profile};
-use n2_bindings::BindingSet;
+use crate::bindings::BindingSet;
+use crate::profile::{Loaded, Profile};
 use n2_data::{Capability, Store};
 use n2_device::{Device, read};
 

@@ -438,16 +438,16 @@ fn profile_save_apply_diff_backup_and_delete() {
 #[test]
 fn profile_apply_from_a_saved_file_and_range_errors_write_nothing() {
     let r = Rig::new();
-    let mut p = n2_profile::Profile::new("odd");
+    let mut p = n2_settings::Profile::new("odd");
     p.dpi = Some(1200);
     p.polling_hz = Some(500);
-    p.look = Some(n2_lighting::Look::solid("", n2_data::Rgb::new(1, 2, 3)));
+    p.look = Some(n2_settings::Look::solid("", n2_data::Rgb::new(1, 2, 3)));
     p.save().unwrap();
     let o = r.ok(&["profile", "apply", "odd", "--volatile"]);
     assert_eq!(o.json["complete"], true, "{}", o.text);
     assert_eq!(r.ok(&["dpi"]).json["x"], 1200);
 
-    let mut q = n2_profile::Profile::new("toobig");
+    let mut q = n2_settings::Profile::new("toobig");
     q.dpi = Some(50);
     q.save().unwrap();
     let before = r.setters().len();

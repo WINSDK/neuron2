@@ -78,30 +78,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "n2-bindings"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "n2-data",
- "n2-device",
- "n2-fs",
- "n2-testkit",
- "serde",
- "toml",
-]
-
-[[package]]
 name = "n2-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "n2-bindings",
  "n2-data",
  "n2-device",
  "n2-fs",
- "n2-lighting",
- "n2-profile",
+ "n2-settings",
  "n2-testkit",
  "n2-transport",
  "n2-wire",
@@ -143,28 +128,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "n2-lighting"
+name = "n2-settings"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "n2-data",
  "n2-device",
  "n2-fs",
- "n2-testkit",
- "serde",
- "toml",
-]
-
-[[package]]
-name = "n2-profile"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "n2-bindings",
- "n2-data",
- "n2-device",
- "n2-fs",
- "n2-lighting",
  "n2-testkit",
  "serde",
  "toml",

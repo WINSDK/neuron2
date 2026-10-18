@@ -2,8 +2,8 @@
 //! `[profile, button, shift]`, like the firmware, so multi-button writes and captures are real.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use crate::record::{encode, read_record, stock};
-use crate::{BindingSet, Button, DpiStep, MouseButton, Output};
+use crate::bindings::record::{encode, read_record, stock};
+use crate::bindings::{BindingSet, Button, DpiStep, MouseButton, Output};
 use n2_data::{ErrorKind, Store, kind_of};
 use n2_device::{Device, PollPolicy, builtin_def};
 use n2_device::{WriteGate, set_writes_paused};

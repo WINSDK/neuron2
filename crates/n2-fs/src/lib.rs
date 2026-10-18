@@ -2,6 +2,7 @@
 //! ([`atomic`]) and how a damaged config is read without losing the user data ([`salvage`]).
 
 pub mod atomic;
+pub mod names;
 pub mod paths;
 pub mod salvage;
 

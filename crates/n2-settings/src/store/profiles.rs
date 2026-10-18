@@ -1,6 +1,6 @@
-use crate::Profile;
-use crate::migrate::{self, Loaded};
-use crate::profile::{name_conflict, sanitize};
+use crate::profile::Profile;
+use crate::profile::migrate::{self, Loaded};
+use crate::profile::model::{name_conflict, sanitize};
 use anyhow::{Context, Result, bail};
 use n2_data::{ErrorKind, Subject};
 use std::path::{Path, PathBuf};
@@ -70,13 +70,10 @@ impl ProfileStore {
             );
         }
         let text = migrate::render(profile)?;
-        std::fs::create_dir_all(&self.dir)
-            .with_context(|| format!("creating {}", self.dir.display()))?;
         let path = self
             .find(&profile.name)
             .unwrap_or_else(|| self.path(&profile.name));
-        n2_fs::atomic_write(&path, text.as_bytes())
-            .with_context(|| format!("writing {}", path.display()))?;
+        crate::store::save_file(&self.dir, &path, text.as_bytes())?;
         Ok(path)
     }
 
@@ -210,7 +207,7 @@ impl Profile {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::profile::tests::sample;
+    use crate::profile::model::tests::sample;
     use std::sync::Mutex;
 
     static PIN: Mutex<()> = Mutex::new(());

@@ -1,10 +1,9 @@
 # neuron2 frozen interfaces
 
-11 crates, dependencies strictly downward:
+8 crates, dependencies strictly downward:
 
 ```
-n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes)
-                                                      -> n2-lighting, n2-bindings -> n2-profile -> n2-cli
+n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes) -> n2-settings -> n2-cli
 n2-testkit (dev-dependency only; depends on n2-wire, n2-transport[mock])
 ```
 
@@ -67,6 +66,7 @@ If you need another shared pure type, ask for it in n2-data rather than creating
   or cargo scratch dir (`deps`, `examples`, ...) > `data_dir()`), `RunDirPin::to(&Path)` (RAII, nests, no env
   mutation; serialize pinning tests on your own lock), layout fns `profiles_dir() devices_dir()
   devices_auto_dir() bindings_dir() looks_dir() backups_dir() active_profile_path()`, `ensure_dir(&Path)`.
+- `names`: `RESERVED_DEVICE_NAMES`, `is_reserved(stem)`, `is_strict_stem(name, max_len)` (shared by every store, D3).
 - `atomic_write(&Path, &[u8]) -> io::Result<()>`: temp+fsync+rename, `ReplaceFileW` on Windows over an existing
   file. Does not create parent directories.
 - `salvage`: `trait SalvageLoad: Default + DeserializeOwned { const FILE; fn fallback(); fn salvage(&toml::Table) -> Self;
@@ -127,7 +127,7 @@ Typical test: `let _l = n2_testkit::lock(); let dev = Arc::new(MockDevice::razer
 The phantom's reply is a valid framed `razer_report` echoing tx/class/id/size, status 2 (or the scripted status);
 unknown opcodes answer status 5 (unsupported).
 
-## n2-device (incl. `writes`) / n2-lighting (implemented, Stream B)
+## n2-device (incl. `writes`)
 
 ### n2-device
 
@@ -209,7 +209,16 @@ read-back verify on that plane -> (Persist) onboard plane -> verify again. Sette
 redirect `set_dpi`); capabilities come from `DeviceDef::supports`; a lighting write is refused up front if the def has no
 `lighting_state` getter to verify against. Legacy lighting verification is coarse (any non-zero state byte).
 
-### n2-lighting
+## n2-settings (was n2-lighting + n2-bindings + n2-profile; merged by REFACTOR_PLAN S3)
+
+One crate for "saved, user-meaningful settings and their file stores". Modules `look`, `layout`,
+`bindings`, `profile`, `store`; the main types are re-exported at the crate root (`Look`, `Applied`,
+`KeyLayout`, `BindingSet`, `Button`, `Output`, `MouseButton`, `DpiStep`, `ApplyOutcome`,
+`BindChange`, `Profile`, `Loaded`, `Change`, `ApplyOptions`, `ApplyReport`, `name_conflict`,
+`LookStore`, `ProfileStore`, `ProfileEntry`, `active`, `set_active`). It writes only through
+`n2_device::WriteGate`.
+
+### look / layout
 
 ```rust
 pub struct Look { pub name: String, pub colour: Option<Rgb>, pub keys: BTreeMap<u16, Rgb> }   // serde: "#rrggbb" strings, keys as "12"
@@ -218,39 +227,46 @@ impl Look { fn solid(name, Rgb); fn named(name); fn is_empty(); fn set_key(index
             fn apply(&WriteGate, Store) -> Result<Applied{persisted: bool}> }   // flat colour => static effect; keys => custom frame
 pub struct KeyLayout { name, rows, cols, keys, aliases }   // layouts/*.toml via include_str!; ::all(), ::for_dims(r,c), ::for_lighting(&LightingDef),
                                                           // .cell(name), .led_index(name), .key_names(), .key_at(index)
-pub mod store { valid_name, path_for, save(&Look) -> PathBuf, load(name), list(), delete(name) -> bool, dir() }   // <run root>/looks/<name>.toml
 ```
 `Look::apply` with `Store::Persist` persists only a pure colour on a matrix-era device; otherwise it applies live and returns
-`persisted: false` (never an error). Look names are `[A-Za-z0-9_-]{1,64}`, not Windows device names.
+`persisted: false` (never an error).
 
-## Signature stubs (Phase 0; owners replace the bodies, keep the signatures or tell the coordinator)
+### store (one pattern, REFACTOR_PLAN D3)
 
-- **n2-device** (B, implemented): see "n2-device (incl. `writes`) / n2-lighting (implemented)" above.
-- **n2-lighting** (B, implemented): see above.
-- **n2-bindings** (C): `Button(u8)`, `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse{button}, Dpi{step}}`,
-  `BindingSet { binds: BTreeMap<Button, Output> }`. WARNING for C: `toml` rejects non-string map keys, so a
-  `BTreeMap<Button, _>` will not serialize to TOML as is; key the persisted form by string (e.g. `"5"`) or use a
-  `Vec` of `{ button, output }` entries.
-- **n2-profile** (C): `Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }`.
-- **n2-cli** (D): bin `neuron2`, stub `main`.
+A store is a struct owning its directory with `new(dir)`, `default_dir()`, `dir()`, `path(name)`, `save`, `load`, `list`,
+`delete`. Both stores use `n2_fs::names` (reserved Windows device names, strict stems) and one create-dir + atomic-write helper
+(`store::save_file`, also used by `Backup::save_in`). What still differs is deliberate and user-visible:
 
-## n2-bindings / n2-profile (implemented by C; additive over the stubs above)
+```rust
+pub struct LookStore;    // <run root>/looks/<name>.toml. Names strict: [A-Za-z0-9_-]{1,64}, not reserved (LookStore::valid_name).
+                         // load errs on a damaged file; list() -> Result<Vec<String>>; delete -> Result<bool> (Ok(false) = none)
+pub struct ProfileStore; // <run root>/profiles/<sanitised>.toml. Names sanitised, matched case-insensitively (file_key); a damaged
+                         // file is copied to .bad and reported; old neuron files migrate; list() -> Vec<String>; delete errs when absent;
+                         // entries() -> Vec<ProfileEntry::{Ok(Loaded), Broken{name, why}}>; exists(name)
+pub fn active() -> Option<String>; pub fn set_active(&str) -> Result<()>;   // <run root>/active-profile
+```
+`Profile::{save, load, list, delete}` act on the default `ProfileStore`.
 
-**n2-bindings** - `Button(u8)` (`FromStr`: decimal/`0x`), `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse, Dpi}`
+### bindings
+
+`Button(u8)` (`FromStr`: decimal/`0x`), `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse, Dpi}`
 (`Display`/`FromStr` text form `ctrl+shift+s`, `mouse:back`, `dpi:cycle`; `is_hardware_verified()` is true only for `Key`),
 `key::{parse_key, format_key, usage_for, name_for}`, `record::{encode, decode, stock, read_record(&Device, profile, Button)}`,
 `BindingSet { binds }` with `bind/unbind/get/len/issues(&DeviceDef)/validate/unverified/diff -> Vec<BindChange>/to_toml/from_toml/
 from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/restore_stock(&WriteGate, Store)/capture(&Device, slot)`.
+`ApplyOutcome { written: Vec<Button>, failed: Vec<(Button, anyhow::Error)> }` (errors keep their kind).
 Persisted form: `[[bind]] button = 5, to = "ctrl+s"` (custom serde; `binds` is still the public field).
 Record layout: keyboard `[02,02,mods,usage]` is hardware-confirmed; mouse `[01,01,n]` and DPI `[06,01,n]` (up 1, down 2, cycle 6) are
 UNVERIFIED guesses from the documented category table and are refused by `apply` unless `allow_unverified`.
 
-**n2-profile** - `Profile` (fields unchanged) with `new/is_empty/range_issues/device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/
-plan(&DeviceDef)/apply(&Device, &ApplyOptions) -> ApplyReport{applied, skipped, backup}`; `ProfileStore::{new, default_dir, save, load -> Loaded
-{profile, warnings}, list, entries, delete, exists, path}` plus `Profile::{save, load, list, delete}` on the default store; `active()/set_active()`;
-`migrate::{parse, render}`; `backup::Backup::{capture, save_in, load, list, restore}`; `name_conflict`.
-`Profile::capture(&Device, name) -> Loaded` reads DPI/stages/polling/brightness/buttons (look is not readable). Look is applied via `Look::apply`
-(flat colour and per-key). Apply: ranges fail up front, device gaps/failed writes become `skipped` entries and the rest still go.
+### profile
+
+`Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }` with `new/is_empty/range_issues/
+device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/plan(&DeviceDef)/apply(&Device, &ApplyOptions) -> ApplyReport{applied,
+skipped, backup}`; `migrate::{parse, render}` (`Loaded {profile, warnings}`); `backup::Backup::{capture, save_in, load, list, restore}`;
+`name_conflict`. `Profile::capture(&Device, name, Store) -> Loaded` reads DPI/stages/polling/brightness/buttons from that plane
+(look is not readable; REFACTOR_PLAN C4). Range limits come from `n2_device::writes::payload` (C3). Apply: ranges fail up front,
+device gaps/failed writes become `skipped` entries and the rest still go.
 
 ## n2-cli layout (D, additive note)
 

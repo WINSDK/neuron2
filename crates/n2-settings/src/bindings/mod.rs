@@ -5,7 +5,7 @@
 //! - [`key`]: key-name grammar (`ctrl+shift+s`) and HID usage tables.
 //! - [`record`]: [`Output`] <-> the 7-byte firmware button-function record, and device reads.
 //! - [`BindingSet`]: button -> output, validated against a device's button table, persisted as TOML
-//!   entries (`[[bind]] button = 5, to = "ctrl+s"`), applied through [`n2_device::WriteGate`].
+//!   entries (`[[bind]] button = 5, to = "ctrl+s"`), applied through `n2_device::WriteGate`.
 
 #[cfg(test)]
 mod device_tests;

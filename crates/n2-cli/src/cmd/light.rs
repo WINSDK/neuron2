@@ -10,7 +10,7 @@ use anyhow::{Result, bail};
 use n2_data::{Capability, ErrorKind, Rgb, Subject};
 use n2_device::WriteGate;
 use n2_device::{Intent, Need};
-use n2_lighting::{KeyLayout, Look, store};
+use n2_settings::{KeyLayout, Look, LookStore};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -111,7 +111,7 @@ fn show(ctx: &Ctx<'_>) -> Result<Out> {
             &format!("key names ({}): {}", k.name, k.key_names().join(" ")),
         );
     }
-    let saved = store::list().unwrap_or_default();
+    let saved = LookStore::default_dir().list().unwrap_or_default();
     if !saved.is_empty() {
         add_line(&mut text, &format!("saved looks: {}", saved.join(", ")));
     }
@@ -184,7 +184,7 @@ fn apply(ctx: &Ctx<'_>, look: &Look, volatile: bool) -> Result<Out> {
 
 /// The "no such look" error with the closest saved name.
 fn missing(name: &str) -> anyhow::Error {
-    let names = store::list().unwrap_or_default();
+    let names = LookStore::default_dir().list().unwrap_or_default();
     match nearest(name, names.iter().map(String::as_str)) {
         Some(near) => ErrorKind::NotFound(Subject::Look)
             .error(format!("no look named '{name}' (did you mean '{near}'?)"))
@@ -197,8 +197,8 @@ fn missing(name: &str) -> anyhow::Error {
 
 /// Load a saved look, with a did-you-mean on a miss.
 pub fn load_look(name: &str) -> Result<Look> {
-    if store::path_for(name)?.exists() {
-        store::load(name)
+    if LookStore::default_dir().path(name)?.exists() {
+        LookStore::default_dir().load(name)
     } else {
         Err(missing(name))
     }
@@ -207,7 +207,7 @@ pub fn load_look(name: &str) -> Result<Look> {
 fn looks_cmd(ctx: &Ctx<'_>, action: LookCmd) -> Result<Out> {
     match action {
         LookCmd::List => {
-            let names = store::list()?;
+            let names = LookStore::default_dir().list()?;
             let text = if names.is_empty() {
                 "no saved looks".to_string()
             } else {
@@ -220,16 +220,16 @@ fn looks_cmd(ctx: &Ctx<'_>, action: LookCmd) -> Result<Out> {
             Ok(Out::new(look_json(&l), look_text(&l)))
         }
         LookCmd::Save { name, colour, keys } => {
-            store::path_for(&name)?;
+            LookStore::default_dir().path(&name)?;
             let look = build_look(&name, colour.as_deref(), &keys, device_layout(ctx))?;
-            let p = store::save(&look)?;
+            let p = LookStore::default_dir().save(&look)?;
             Ok(Out::new(
                 json!({ "saved": look_json(&look), "path": p.display().to_string() }),
                 format!("saved look '{name}' -> {}", p.display()),
             ))
         }
         LookCmd::Delete { name } => {
-            if !store::delete(&name)? {
+            if !LookStore::default_dir().delete(&name)? {
                 return Err(missing(&name));
             }
             Ok(Out::new(

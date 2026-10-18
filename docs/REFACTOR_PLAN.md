@@ -148,3 +148,17 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `"is not a polling tier"` and look-store `"no saved look called"` now get the polling / look-list
   tip; the dead `"not implemented yet"` needle is gone. On Windows the transport's CreateFile
   failure never carried OS text, so the old `"access is denied"` needle never fired; still true.
+- S3 + D3: done together (one commit: the store unification needed the merged crate).
+  n2-lighting, n2-bindings and n2-profile are one crate, `n2-settings`, with modules `look`,
+  `layout`, `bindings`, `profile` (`profile::model` is the old `profile.rs`), `store`
+  (`store::looks`, `store::profiles`); the main types are re-exported at the crate root. D3:
+  `n2_fs::names::{RESERVED_DEVICE_NAMES, is_reserved, is_strict_stem}` replaced the two copies of
+  the reserved-name list; looks became `LookStore { dir }` (was free functions) with the same
+  `new/default_dir/dir/path/save/load/list/delete` shape as `ProfileStore`; `store::save_file`
+  is the one create-dir + atomic-write step (looks, profiles, `Backup::save_in`). Kept different on
+  purpose (user-visible behaviour): look names stay strict and a damaged look is an error;
+  profile names stay sanitised/case-folded with `.bad` backups and migration; `list`/`delete`
+  return types follow those semantics. IO-failure context text is now "cannot create/write <path>"
+  for profiles and backups too (was "creating/writing <path>"). The CLI `profile backup` settings
+  snapshot still writes its file itself (n2-cli kept minimal). Backups did not get a store struct:
+  `Backup::{save_in, load, list}` already take the directory.

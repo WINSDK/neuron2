@@ -6,9 +6,9 @@
 //! field with a malformed value is dropped with a warning rather than failing the whole file.
 //! Only text that is not TOML at all is an error.
 
-use crate::Profile;
+use crate::bindings::BindingSet;
+use crate::profile::Profile;
 use anyhow::{Context, Result};
-use n2_bindings::BindingSet;
 use serde::de::DeserializeOwned;
 
 /// A parsed profile and everything that was dropped to get it.
@@ -131,7 +131,7 @@ pub fn render(profile: &Profile) -> Result<String> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::profile::tests::sample;
+    use crate::profile::model::tests::sample;
 
     #[test]
     fn render_then_parse_is_lossless_and_silent() {

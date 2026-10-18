@@ -3,13 +3,13 @@
 //! the getter of the same plane only, so the gate read-back verify runs for real.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use crate::backup::Backup;
-use crate::{ApplyOptions, Profile};
-use n2_bindings::{BindingSet, Button, read_record};
+use crate::Look;
+use crate::bindings::{BindingSet, Button, read_record};
+use crate::profile::backup::Backup;
+use crate::profile::{ApplyOptions, Profile};
 use n2_data::{Rgb, Store};
 use n2_device::{Device, PollPolicy, builtin_def, read};
 use n2_device::{WriteGate, set_writes_paused};
-use n2_lighting::Look;
 use n2_testkit::MockDevice;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -266,7 +266,7 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     let tmp = Tmp::new("bk");
     let m = mock();
     let d = naga(&m);
-    let before = n2_bindings::record::encode("x".parse().unwrap());
+    let before = crate::bindings::record::encode("x".parse().unwrap());
     WriteGate::new(&d)
         .unwrap()
         .write_button(0x40, before, Store::Volatile)

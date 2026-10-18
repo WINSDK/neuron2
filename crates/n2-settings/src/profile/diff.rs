@@ -1,5 +1,5 @@
-use crate::Profile;
-use crate::profile::look_text;
+use crate::profile::Profile;
+use crate::profile::model::look_text;
 use std::fmt;
 
 /// One field that differs between two profiles.
@@ -81,11 +81,11 @@ impl Profile {
                 to: other.look.as_ref().map(look_text),
             });
         }
-        let empty = n2_bindings::BindingSet::new();
+        let empty = crate::bindings::BindingSet::new();
         let a = self.bindings.as_ref().unwrap_or(&empty);
         let b = other.bindings.as_ref().unwrap_or(&empty);
         for c in a.diff(b) {
-            use n2_bindings::BindChange as B;
+            use crate::bindings::BindChange as B;
             let (button, from, to) = match c {
                 B::Added { button, to } => (button, None, Some(to.to_string())),
                 B::Removed { button, was } => (button, Some(was.to_string()), None),
@@ -113,7 +113,7 @@ impl Profile {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use crate::profile::tests::sample;
+    use crate::profile::model::tests::sample;
     use n2_data::Rgb;
 
     #[test]
@@ -134,7 +134,7 @@ mod tests {
         b.bindings
             .as_mut()
             .unwrap()
-            .bind(n2_bindings::Button(6), "mouse:left".parse().unwrap());
+            .bind(crate::bindings::Button(6), "mouse:left".parse().unwrap());
         let d: Vec<String> = a.diff(&b).iter().map(ToString::to_string).collect();
         assert_eq!(
             d,

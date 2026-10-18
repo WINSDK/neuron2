@@ -2,8 +2,8 @@
 //! undone. Raw 7-byte records are stored (as hex), not the interpreted bindings, so records this
 //! crate does not model (macros, layers set by other software) round-trip too.
 
+use crate::bindings::{ApplyOutcome, Button, read_record};
 use anyhow::{Context, Result, bail};
-use n2_bindings::{ApplyOutcome, Button, read_record};
 use n2_data::Store;
 use n2_device::{ButtonRecord, Device, WriteGate};
 use serde::{Deserialize, Serialize};
@@ -104,10 +104,8 @@ impl Backup {
 
     /// Write into `dir` (created if needed); returns the file.
     pub fn save_in(&self, dir: &Path) -> Result<PathBuf> {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let path = dir.join(self.filename());
-        n2_fs::atomic_write(&path, self.to_toml()?.as_bytes())
-            .with_context(|| format!("writing {}", path.display()))?;
+        crate::store::save_file(dir, &path, self.to_toml()?.as_bytes())?;
         Ok(path)
     }
 

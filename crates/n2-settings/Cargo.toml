@@ -1,6 +1,6 @@
 [package]
-name = "n2-lighting"
-description = "Static lighting, saved looks and per-key maps (onboard)"
+name = "n2-settings"
+description = "User-meaningful onboard settings: looks and key layouts, button bindings, profiles, and their file stores"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
