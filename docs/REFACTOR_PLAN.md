@@ -235,3 +235,8 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `crate::look::Repr` + `n2_data::Rgb`), 1 visibility in n2-fs `atomic.rs`
   (`pub(super)` -> `pub(in crate::atomic)`). No `self::` paths existed. What remains is only
   `use super::*;` inside `#[cfg(test)]` modules.
+- normalize (owner addition): every tracked text file was run through `sed -i 's/\r$//'`; it
+  changed nothing. A byte-level check (`tr -cd '\r' | wc -c` on every blob) finds no CR in any
+  file of any of the commits above, including the initial import, and `git ls-files --eol` shows
+  `i/lf w/lf` for all 94 files. (In this Git Bash, `grep -c $'\r'` / `git grep $'\r'` report
+  false positives on every file; the byte count is the reliable check.)
