@@ -174,3 +174,7 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `record::CATEGORY_OFF`. The CLI `discover` command is unaffected (it never used the module).
 - S6: consciously NOT done, as the plan recommends (no second consumer, no compile-time win).
 - S7: nothing to do by definition (keep n2-wire, n2-transport, n2-testkit, n2-cli).
+- D4: done. `n2_wire::hex::{to_hex, to_hex_spaced, from_hex}` replaced the gate's `hex`, the
+  backup's `to_hex/from_hex` and the CLI bind `hex` (the testkit tape copy went with S5). Output
+  formats are unchanged (gate diagnostics uppercase spaced; records lowercase contiguous).
+  n2-settings now depends on n2-wire.

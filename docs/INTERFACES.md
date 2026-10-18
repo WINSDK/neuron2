@@ -85,6 +85,8 @@ USE THIS for razer replies). `ledger`: every opcode as `const X: Op { name, clas
 (`FIRMWARE_VERSION, DEVICE_MODE_GET/SET, POLLING_GET/SET, POLLING2_GET/SET, DPI_GET/SET, DPI_STAGES_GET,
 DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, BUTTON_FUNCTION_SET/GET, BUTTON_TABLE_GET, BRIGHTNESS_GET/SET,
 BATTERY_LEVEL, CHARGING_STATUS, STORAGE_*`), `ALL`, `by_name`, `MODE_NORMAL=0`, `MODE_DRIVER=3`.
+`hex::{to_hex (lowercase, contiguous), to_hex_spaced (uppercase, spaced; diagnostics), from_hex -> Option<Vec<u8>>}`: the one
+hex codec (REFACTOR_PLAN D4).
 Note `BUTTON_TABLE_GET` (02/84) is only `Documented`, not hardware-confirmed.
 
 ## n2-transport (implemented)

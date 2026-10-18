@@ -133,6 +133,7 @@ dependencies = [
  "n2-device",
  "n2-fs",
  "n2-testkit",
+ "n2-wire",
  "serde",
  "toml",
 ]

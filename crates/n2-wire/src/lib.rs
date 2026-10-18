@@ -7,6 +7,7 @@
 //! followed by the 90-byte report. CRC = XOR of report bytes [2..=87], i.e. buffer
 //! bytes [3..=88], stored at buffer[89]. Reserved trailing byte = 0.
 
+pub mod hex;
 pub mod ledger;
 
 /// Length of the on-wire report (excludes the leading HID report-id byte).

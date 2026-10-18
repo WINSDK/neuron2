@@ -9,6 +9,7 @@ use n2_data::{Capability, DeviceDef, ErrorKind, Store, Subject};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_device::{Intent, Need};
 use n2_settings::bindings::{BindingSet, Button, decode, encode, read_record, record};
+use n2_wire::hex::to_hex;
 use serde_json::json;
 
 pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
@@ -31,20 +32,12 @@ pub fn run(ctx: &Ctx<'_>, action: BindCmd) -> Result<Out> {
     }
 }
 
-fn hex(b: &[u8]) -> String {
-    use std::fmt::Write as _;
-    b.iter().fold(String::new(), |mut s, x| {
-        let _ = write!(s, "{x:02x}");
-        s
-    })
-}
-
 /// How a record reads to a human: `key:g`, or its raw bytes when it is not a function we model.
 #[must_use]
 pub fn describe_record(rec: ButtonRecord) -> String {
     match decode(rec) {
         Some(o) => spec::describe_output(o),
-        None => format!("record {}", hex(&rec.0)),
+        None => format!("record {}", to_hex(&rec.0)),
     }
 }
 
@@ -84,7 +77,7 @@ fn list(ctx: &Ctx<'_>, slot: u8) -> Result<Out> {
                 rows.push(json!({
                     "id": b.id,
                     "stock": stock,
-                    "record": hex(&rec.0),
+                    "record": to_hex(&rec.0),
                     "bind": decode(rec).map(spec::describe_output),
                     "factory": factory,
                 }));
@@ -141,7 +134,7 @@ fn set(
     let ok = read_record(&d, 0, button)? == want;
     let desc = spec::describe_output(out);
     Ok(Out::new(
-        json!({ "button": button.0, "bind": desc, "record": hex(&want.0), "persist": persist, "verified": ok }),
+        json!({ "button": button.0, "bind": desc, "record": to_hex(&want.0), "persist": persist, "verified": ok }),
         format!("button {button} -> {desc}  [{}]", verdict(ok)),
     ))
 }

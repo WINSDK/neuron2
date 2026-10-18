@@ -36,6 +36,7 @@ use lightwire::LightReport;
 use n2_data::{
     Capability, CommandSpec, DpiStage, ErrorKind, LightingProtocol, Rgb, Store, Subject,
 };
+use n2_wire::hex::to_hex_spaced;
 use n2_wire::ledger::{self, Op};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -269,7 +270,7 @@ impl<'a> WriteGate<'a> {
             // The plane byte is not part of the compare (the getter echoes the requested plane);
             // the active index, count and every stage record are.
             let expect = &body[1..];
-            ensure!(got.get(1..=expect.len()) == Some(expect), ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on DPI stages ({plane:?} plane): wrote {} but device reports {}; write NOT trusted", hex(expect), got.get(1..=expect.len()).map_or_else(String::new, hex))));
+            ensure!(got.get(1..=expect.len()) == Some(expect), ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on DPI stages ({plane:?} plane): wrote {} but device reports {}; write NOT trusted", to_hex_spaced(expect), got.get(1..=expect.len()).map_or_else(String::new, to_hex_spaced))));
         }
         Ok(())
     }
@@ -563,13 +564,6 @@ impl<'a> WriteGate<'a> {
         );
         Ok(())
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter()
-        .map(|x| format!("{x:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]

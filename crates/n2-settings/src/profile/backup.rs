@@ -6,6 +6,7 @@ use crate::bindings::{ApplyOutcome, Button, read_record};
 use anyhow::{Context, Result, bail};
 use n2_data::Store;
 use n2_device::{ButtonRecord, Device, WriteGate};
+use n2_wire::hex::{from_hex, to_hex};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -27,23 +28,9 @@ pub struct Backup {
     pub buttons: Vec<BackupButton>,
 }
 
-fn to_hex(r: [u8; 7]) -> String {
-    use std::fmt::Write;
-    r.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
-
-fn from_hex(s: &str) -> Option<[u8; 7]> {
-    if s.len() != 14 || !s.is_ascii() {
-        return None;
-    }
-    let mut out = [0u8; 7];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+/// A stored record: exactly 7 bytes as 14 hex digits.
+fn record_from_hex(s: &str) -> Option<[u8; 7]> {
+    from_hex(s)?.try_into().ok()
 }
 
 #[must_use]
@@ -63,7 +50,7 @@ impl Backup {
                 .with_context(|| format!("backing up button {}", spec.id))?;
             buttons.push(BackupButton {
                 id: spec.id,
-                record: to_hex(rec.0),
+                record: to_hex(&rec.0),
             });
         }
         if buttons.is_empty() {
@@ -92,7 +79,11 @@ impl Backup {
 
     pub fn from_toml(text: &str) -> Result<Backup> {
         let b: Backup = toml::from_str(text).context("parsing backup")?;
-        if let Some(bad) = b.buttons.iter().find(|x| from_hex(&x.record).is_none()) {
+        if let Some(bad) = b
+            .buttons
+            .iter()
+            .find(|x| record_from_hex(&x.record).is_none())
+        {
             bail!(
                 "backup button {} has a malformed record '{}'",
                 bad.id,
@@ -148,7 +139,7 @@ impl Backup {
         }
         let mut outcome = ApplyOutcome::default();
         for b in &self.buttons {
-            let Some(rec) = from_hex(&b.record) else {
+            let Some(rec) = record_from_hex(&b.record) else {
                 outcome.failed.push((
                     Button(b.id),
                     anyhow::anyhow!("malformed record '{}'", b.record),
@@ -182,7 +173,7 @@ mod tests {
                 },
                 BackupButton {
                     id: 6,
-                    record: to_hex([2, 2, 3, 0x16, 0, 0, 0]),
+                    record: to_hex(&[2, 2, 3, 0x16, 0, 0, 0]),
                 },
             ],
         }
