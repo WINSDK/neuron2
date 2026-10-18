@@ -3,10 +3,10 @@
 use super::{Ctx, store_for, verdict};
 use crate::cli::{DpiArgs, DpiCmd};
 use crate::out::Out;
-use crate::reading;
 use anyhow::{Result, bail};
 use n2_data::{Capability, DpiStage, ErrorKind, Store, Subject};
 use n2_device::WriteGate;
+use n2_device::read;
 use n2_device::writes::payload::MAX_DPI_STAGES as MAX_STAGES;
 use n2_device::{Intent, Need};
 use serde_json::json;
@@ -30,7 +30,7 @@ fn active(ctx: &Ctx<'_>, value: Option<u16>, y: Option<u16>, volatile: bool) -> 
         let d = ctx
             .reg
             .resolve(ctx.pid, Need::Cap(Capability::Dpi), Intent::Read)?;
-        let (x, y) = reading::dpi(&d)?;
+        let (x, y) = read::dpi(&d)?;
         return Ok(Out::new(
             json!({ "x": x, "y": y, "requested": null, "verified": null }),
             format!("DPI: {x} x {y}"),
@@ -43,7 +43,7 @@ fn active(ctx: &Ctx<'_>, value: Option<u16>, y: Option<u16>, volatile: bool) -> 
     let gate = WriteGate::new(&d)?;
     let store = store_for(volatile);
     gate.set_dpi(x, y, store)?;
-    let (gx, gy) = reading::dpi_in(&d, store)?;
+    let (gx, gy) = read::dpi_in(&d, store)?;
     let ok = (gx, gy) == (x, y);
     Ok(Out::new(
         json!({ "x": gx, "y": gy, "requested": { "x": x, "y": y }, "verified": ok }),
@@ -105,7 +105,7 @@ fn stages(ctx: &Ctx<'_>, values: &[u16], active: u8, volatile: bool) -> Result<O
         let d = ctx
             .reg
             .resolve(ctx.pid, Need::AnyOf(&[Capability::DpiStages]), Intent::Read)?;
-        let t = reading::stages(&d, Store::Volatile)?;
+        let t = read::dpi_stages(&d, Store::Volatile)?;
         return Ok(Out::new(
             stage_json(&t.stages, t.active),
             stage_text(&t.stages, t.active),
@@ -124,7 +124,7 @@ fn stages(ctx: &Ctx<'_>, values: &[u16], active: u8, volatile: bool) -> Result<O
         .resolve(ctx.pid, Need::Cap(Capability::SetDpiStages), Intent::Write)?;
     let gate = WriteGate::new(&d)?;
     gate.set_dpi_stages(&want, active - 1, store_for(volatile))?;
-    let t = reading::stages(&d, store_for(volatile))?;
+    let t = read::dpi_stages(&d, store_for(volatile))?;
     let ok = t.stages == want && t.active == Some(active - 1);
     let mut j = stage_json(&t.stages, t.active);
     j["requested"] = json!(values);

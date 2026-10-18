@@ -45,6 +45,14 @@ pub fn battery_percent(dev: &Device) -> Result<u8> {
     Ok(((u32::from(a[1]) * 100 + 127) / 255) as u8)
 }
 
+/// `(percent, charging)`; a device without a charging getter (or whose charging read fails)
+/// reads as not charging.
+pub fn battery(dev: &Device) -> Result<(u8, bool)> {
+    let pct = battery_percent(dev)?;
+    let charging = dev.def.has_command("charging_status") && charging(dev).unwrap_or(false);
+    Ok((pct, charging))
+}
+
 /// Whether the device is charging (byte 1 of `07/84`).
 pub fn charging(dev: &Device) -> Result<bool> {
     Ok(dev.run("charging_status")?[1] != 0)
@@ -165,6 +173,21 @@ pub fn polling_hz_hires(dev: &Device) -> Option<u32> {
 /// The LED region matrix-era brightness is written to and read from (the visible one).
 pub const MATRIX_BRIGHTNESS_REGION: u8 = 0x04;
 
+/// The polling rate in Hz: the hi-res getter when the device has it and reports a known code,
+/// else the legacy divisor.
+pub fn polling_rate(dev: &Device) -> Result<u32> {
+    if let Some(hz) = polling_hz_hires(dev) {
+        return Ok(hz);
+    }
+    if !dev.def.has_command("polling_rate") {
+        bail!(ErrorKind::Unsupported.error(format!(
+            "device '{}' cannot report its polling rate",
+            dev.def.name
+        )));
+    }
+    polling_hz(dev)
+}
+
 /// Lighting brightness as a percentage (reply byte 2 is raw 0..=255), from the getter's own
 /// arguments (the live plane on matrix devices).
 pub fn brightness_percent(dev: &Device) -> Result<u8> {
@@ -265,6 +288,7 @@ pub fn button_function(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::PollPolicy;
     use crate::testutil::{naga_over, widow_over};
     use n2_data::kind_of;
     use n2_testkit::MockDevice;
@@ -294,6 +318,37 @@ mod tests {
         assert_eq!(polling_hz(&d).unwrap(), 500);
         assert_eq!(polling_hz_hires(&d), Some(2000));
         assert_eq!(brightness_percent(&d).unwrap(), 100);
+    }
+
+    #[test]
+    fn battery_and_polling_policies() {
+        let m = Arc::new(
+            MockDevice::razer(0xA7, "n")
+                .answering(0x07, 0x80, &[0, 255])
+                .answering(0x07, 0x84, &[0, 1])
+                .answering(0x00, 0x85, &[1])
+                .answering(0x00, 0xC0, &[0x03]),
+        );
+        let d = naga_over(&m);
+        assert_eq!(battery(&d).unwrap(), (100, true));
+        assert_eq!(
+            polling_rate(&d).unwrap(),
+            1000,
+            "unknown hi-res code: legacy divisor"
+        );
+        let mut def = crate::registry::builtin_def("naga").unwrap();
+        def.commands.remove("charging_status");
+        def.commands.remove("polling_rate");
+        let d = Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
+        assert_eq!(
+            battery(&d).unwrap(),
+            (100, false),
+            "no charging getter: not charging"
+        );
+        assert_eq!(
+            n2_data::kind_of(&polling_rate(&d).unwrap_err()),
+            Some(ErrorKind::Unsupported)
+        );
     }
 
     #[test]

@@ -3,12 +3,12 @@
 use super::{Ctx, store_for};
 use crate::cli::{LightCmd, LookCmd};
 use crate::out::{Out, add_line};
-use crate::reading;
 use crate::spec::parse_colour;
 use crate::tips::nearest;
 use anyhow::{Result, bail};
 use n2_data::{Capability, ErrorKind, Rgb, Subject};
 use n2_device::WriteGate;
+use n2_device::read;
 use n2_device::{Intent, Need};
 use n2_settings::{KeyLayout, Look, LookStore};
 use serde_json::{Value, json};
@@ -89,7 +89,7 @@ fn show(ctx: &Ctx<'_>) -> Result<Out> {
         bail!(ErrorKind::NoMatch.error("no connected device has lighting"))
     };
     let brightness = if d.def.supports(Capability::Brightness) {
-        reading::brightness_percent(&d).ok()
+        read::brightness_percent(&d).ok()
     } else {
         None
     };

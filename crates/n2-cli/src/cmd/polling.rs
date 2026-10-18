@@ -2,10 +2,10 @@
 
 use super::{Ctx, verdict};
 use crate::out::Out;
-use crate::reading;
 use anyhow::{Result, bail};
 use n2_data::{Capability, DeviceDef, ErrorKind, Subject};
 use n2_device::WriteGate;
+use n2_device::read;
 use n2_device::writes::payload::{HIRES_POLLING_HZ as HIRES, LEGACY_POLLING_HZ as LEGACY};
 use n2_device::{Intent, Need};
 use serde_json::json;
@@ -40,7 +40,7 @@ pub fn run(ctx: &Ctx<'_>, hz: Option<u32>) -> Result<Out> {
             Need::AnyOf(&[Capability::Polling, Capability::Polling2]),
             Intent::Read,
         )?;
-        let hz = reading::polling(&d)?;
+        let hz = read::polling_rate(&d)?;
         return Ok(Out::new(json!({ "hz": hz }), format!("polling: {hz} Hz")));
     };
     let d = ctx.reg.resolve(
@@ -50,11 +50,11 @@ pub fn run(ctx: &Ctx<'_>, hz: Option<u32>) -> Result<Out> {
     )?;
     validate(&d.def, want)?;
     let gate = WriteGate::new(&d)?;
-    let target = gate.set_polling_hz(want)?;
-    let got = reading::polling_after_write(&d, target)?;
-    let ok = got == target;
+    // The gate reads the rate back from the getter it wrote through (and fails if it differs).
+    let got = gate.set_polling_hz(want)?;
+    let ok = got == want;
     Ok(Out::new(
-        json!({ "hz": got, "requested": target, "verified": ok }),
+        json!({ "hz": got, "requested": want, "verified": ok }),
         format!("polling -> {got} Hz  [{}]", verdict(ok)),
     ))
 }

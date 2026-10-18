@@ -3,9 +3,9 @@
 
 use super::Ctx;
 use crate::out::{Out, pid_hex};
-use crate::reading;
 use anyhow::{Context, Result};
 use n2_data::Capability;
+use n2_device::read;
 use n2_device::synth::{self, SynthCtx};
 use n2_device::{Device, RAZER_VID, is_razer_control_pipe};
 use serde_json::{Value, json};
@@ -66,37 +66,37 @@ pub fn describe(d: &Device, pos: usize, total: usize) -> Out {
         let _ = write!(lines[0], "  ({pos} of {total} devices; --pid to pick)");
     }
     if d.def.has_command("firmware_version")
-        && let Ok(fw) = reading::firmware(d)
+        && let Ok(fw) = read::firmware(d)
     {
         lines.push(format!("  firmware: v{fw}"));
         v["firmware"] = fw.into();
     }
     if d.def.has_command("device_mode")
-        && let Ok(m) = reading::device_mode(d)
+        && let Ok(m) = read::device_mode(d)
     {
         v["mode"] = m.into();
         lines.push(format!("  mode:     0x{m:02x}"));
     }
     if d.def.supports(Capability::Dpi)
-        && let Ok((x, y)) = reading::dpi(d)
+        && let Ok((x, y)) = read::dpi(d)
     {
         v["dpi"] = json!({ "x": x, "y": y });
         lines.push(format!("  dpi:      {x} x {y}"));
     }
     if (d.def.supports(Capability::Polling) || d.def.supports(Capability::Polling2))
-        && let Ok(hz) = reading::polling(d)
+        && let Ok(hz) = read::polling_rate(d)
     {
         v["polling_hz"] = hz.into();
         lines.push(format!("  polling:  {hz} Hz"));
     }
     if d.def.supports(Capability::Brightness)
-        && let Ok(b) = reading::brightness_percent(d)
+        && let Ok(b) = read::brightness_percent(d)
     {
         v["brightness"] = b.into();
         lines.push(format!("  lighting: {b}% brightness"));
     }
     if d.def.supports(Capability::Battery)
-        && let Ok((pct, charging)) = reading::battery(d)
+        && let Ok((pct, charging)) = read::battery(d)
     {
         v["battery"] = json!({ "percent": pct, "charging": charging });
         lines.push(format!(

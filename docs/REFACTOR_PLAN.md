@@ -187,3 +187,7 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   `naga_phantom` (seeded readings for the e2e reads), the look/widow mini-mocks, and the synthetic
   `def()` / `full_def()` literals (they test specific minimal command sets on purpose).
   n2-fs gained an `n2-testkit` dev-dependency (no cycle: testkit needs only wire/transport).
+- D7: done. `WriteGate::set_polling_hz` returns the rate it read back (from the getter the write
+  went through) and the CLI uses it instead of re-reading (`polling_after_write` is gone); the
+  `battery` and `polling` read policies moved to `n2_device::read::{battery, polling_rate}`;
+  n2-cli `reading.rs` (otherwise re-exports) was deleted and the commands call `n2_device::read`.

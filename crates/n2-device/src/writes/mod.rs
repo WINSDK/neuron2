@@ -277,7 +277,8 @@ impl<'a> WriteGate<'a> {
 
     // ── polling ───────────────────────────────────────────────────────────────────────────────
 
-    /// Set the polling rate in Hz and return the rate the device now reports. 125/250/500/1000 use
+    /// Set the polling rate in Hz and return the rate the device now reports (read back from the
+    /// getter the write went through, so callers need not read again). 125/250/500/1000 use
     /// the legacy divisor; 2000/4000/8000 need the hi-res command. Only exact tiers are accepted
     /// (no silent snapping). Verified by read-back.
     pub fn set_polling_hz(&self, hz: u32) -> Result<u32> {
@@ -297,7 +298,7 @@ impl<'a> WriteGate<'a> {
                     .error(format!("device '{}' cannot set its polling rate", def.name))
             );
         }
-        if use_legacy {
+        let got = if use_legacy {
             let div = payload::polling_divisor(hz).with_context(|| {
                 ErrorKind::BadInput(Subject::PollingRate).error(format!(
                     "{hz} Hz is not a polling tier (125, 250, 500, 1000)"
@@ -310,6 +311,7 @@ impl<'a> WriteGate<'a> {
                 .context("polling write (0x00/0x05) was not accepted")?;
             let got = read::polling_hz(self.device).context("polling read-back failed")?;
             ensure!(got == hz, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on polling rate: wrote {hz} Hz but device reports {got} Hz; write NOT trusted")));
+            got
         } else {
             let code = payload::polling2_code(hz).with_context(|| {
                 ErrorKind::BadInput(Subject::PollingRate).error(format!(
@@ -324,8 +326,9 @@ impl<'a> WriteGate<'a> {
             let got =
                 read::polling_hz_hires(self.device).context("hi-res polling read-back failed")?;
             ensure!(got == hz, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on hi-res polling: wrote {hz} Hz but device reports {got} Hz; write NOT trusted")));
-        }
-        Ok(hz)
+            got
+        };
+        Ok(got)
     }
 
     // ── brightness ────────────────────────────────────────────────────────────────────────────

@@ -2,10 +2,10 @@
 
 use super::{Ctx, store_for, verdict};
 use crate::out::Out;
-use crate::reading;
 use anyhow::Result;
 use n2_data::Capability;
 use n2_device::WriteGate;
+use n2_device::read;
 use n2_device::{Intent, Need};
 use serde_json::json;
 
@@ -20,7 +20,7 @@ pub fn run(ctx: &Ctx<'_>, pct: Option<u8>, volatile: bool) -> Result<Out> {
         let d = ctx
             .reg
             .resolve(ctx.pid, Need::Cap(Capability::Brightness), Intent::Read)?;
-        let got = reading::brightness_percent(&d)?;
+        let got = read::brightness_percent(&d)?;
         return Ok(Out::new(
             json!({ "percent": got, "requested": null, "verified": null }),
             format!("brightness: {got}%"),
@@ -31,7 +31,7 @@ pub fn run(ctx: &Ctx<'_>, pct: Option<u8>, volatile: bool) -> Result<Out> {
         .resolve(ctx.pid, Need::Cap(Capability::SetBrightness), Intent::Write)?;
     let gate = WriteGate::new(&d)?;
     gate.set_brightness(want, store_for(volatile))?;
-    let got = reading::brightness_percent(&d)?;
+    let got = read::brightness_percent(&d)?;
     let ok = close_enough(got, want);
     Ok(Out::new(
         json!({ "percent": got, "requested": want, "verified": ok }),

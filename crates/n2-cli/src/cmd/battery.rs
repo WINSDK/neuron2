@@ -2,9 +2,9 @@
 
 use super::Ctx;
 use crate::out::Out;
-use crate::reading;
 use anyhow::Result;
 use n2_data::Capability;
+use n2_device::read;
 use n2_device::{Intent, Need};
 use serde_json::json;
 
@@ -12,7 +12,7 @@ pub fn run(ctx: &Ctx<'_>) -> Result<Out> {
     let d = ctx
         .reg
         .resolve(ctx.pid, Need::Cap(Capability::Battery), Intent::Read)?;
-    let (pct, charging) = reading::battery(&d)?;
+    let (pct, charging) = read::battery(&d)?;
     Ok(render(pct, charging))
 }
 

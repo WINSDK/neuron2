@@ -168,7 +168,8 @@ impl Device {
 }
 pub struct PollPolicy { interval, polls, rearm_every }  // DEFAULT = 10 ms x 60, re-arm every 12th; PROBE; fine(polls)
 pub mod read {   // typed getters, all `fn f(&Device) -> Result<..>`
-    firmware, serial, battery_percent, charging, device_mode, dpi, dpi_in(dev, Store), dpi_stages(dev, Store) -> DpiTable{active, stages},
+    firmware, serial, battery_percent, charging, battery -> (pct, charging), device_mode, dpi, dpi_in(dev, Store),
+    dpi_stages(dev, Store) -> DpiTable{active, stages} (04/86 only), polling_rate (hi-res, else legacy), brightness_percent_in(dev, Store),
     polling_hz, polling_hz_hires -> Option<u32>, brightness_percent, storage -> Storage, button_table -> Vec<u8>,
     button_function(dev, profile, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
     consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // also at the crate root
@@ -195,7 +196,8 @@ impl WriteGate {
     fn new(&Device) -> Result<Self>;  fn device(&self) -> &Device;       // new() touches no hardware
     fn set_dpi(x, y, Store) -> Result<()>;                               // 100..=45000 per axis
     fn set_dpi_stages(&[DpiStage], active: u8, Store) -> Result<()>;     // 1..=5 stages, active 0-based (clamped); needs the 04/86 getter
-    fn set_polling_hz(u32) -> Result<u32>;                               // exact tiers only: 125/250/500/1000; 2000/4000/8000 on hi-res devices
+    fn set_polling_hz(u32) -> Result<u32>;                               // exact tiers only: 125/250/500/1000; 2000/4000/8000 on hi-res devices;
+                                                                         // returns the rate read back from the getter it wrote through
     fn set_brightness(pct: u8 /*0..=100, >100 is an error*/, Store) -> Result<()>;
     fn write_button(button: u8, ButtonRecord, Store) -> Result<()>;      // button must be in def.buttons; Persist accepted (BUTTON_PERSIST_PROVEN) but still writes direct profile 0 - see REFACTOR_PLAN C1
     fn set_static_colour(Rgb, Store) -> Result<()>;                      // legacy (BlackWidow) is volatile-only: Persist errors
@@ -276,6 +278,6 @@ device gaps/failed writes become `skipped` entries and the rest still go.
 `cmd/{device,dpi,polling,battery,brightness,light,bind,profile,setup}` (one per command group, each
 returns an `out::Out` = JSON document + human text), `out` (`--json` contract, tables), `tips` (the
 error `tip:` handler and clap usage-error rewriting), `spec` (colour/pid/output parsing and the
-catalogue), `reading` (reads over `n2_device::read`). Device selection is `Registry::resolve` in
+catalogue), reads go straight to `n2_device::read` (the CLI `reading` module is gone, D7). Device selection is `Registry::resolve` in
 n2-device (the CLI's own `session` module was folded into it, REFACTOR_PLAN D10). Command reference: `docs/CLI.md`. Tests drive the real
 grammar against a phantom Naga (`testing`, `e2e`).
