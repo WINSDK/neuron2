@@ -78,7 +78,7 @@ fn default_custom_id() -> u8 {
     0x05
 }
 
-/// Per-device lighting wiring (`[lighting]`). Semantics live in `n2-lighting`.
+/// Per-device lighting wiring (`[lighting]`). Semantics live in `n2_settings::look` and `n2_device::writes::lightwire`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct LightingDef {
     pub protocol: LightingProtocol,

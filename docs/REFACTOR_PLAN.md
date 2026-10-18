@@ -215,3 +215,9 @@ One jj commit per item, in the suggested order. Every item passed `cargo test --
   "has no 'dpi' command" (also `Unsupported`). `read.rs` uses `ledger::X.name` instead of
   string literals. The CLI's `Need::{Cap, AnyOf}` stays (it is a selection rule over
   capabilities, not another vocabulary). Lighting commands are per-definition and stay by name.
+- Section 3 (doc drift): fixed. docs/INTERFACES.md no longer claims `write_button` refuses
+  Persist (it documents C1), no longer describes `SalvageLoad` / `Profile::load_from`, the
+  historical "Signature stubs" section is gone, and the `pub use n2_data::{...}` /
+  `ButtonRecord` re-export lines are replaced by the post-S1/S2 API. Crate diagrams in
+  Cargo.toml, README.md and INTERFACES.md show the 8-crate graph
+  `n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes) -> n2-settings -> n2-cli`.

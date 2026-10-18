@@ -1,4 +1,4 @@
-//! End-to-end checks: real command-line text in, real `WriteGate` / `n2-profile` / `n2-bindings`
+//! End-to-end checks: real command-line text in, real `WriteGate` / `n2-settings` (profiles, bindings)
 //! code in the middle, a phantom Naga on the bus at the far end.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

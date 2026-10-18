@@ -4,7 +4,7 @@
 
 ```
 n2-data -> n2-fs -> n2-wire -> n2-transport -> n2-device (incl. writes) -> n2-settings -> n2-cli
-n2-testkit (dev-dependency only; depends on n2-wire, n2-transport[mock])
+n2-testkit (dev-dependency only; depends on n2-data, n2-wire, n2-transport[mock])
 ```
 
 There is no `n2-cli-support`: `--json` output helpers and error-tip handling are modules inside `n2-cli`.

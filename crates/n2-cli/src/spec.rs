@@ -1,7 +1,7 @@
 //! Text specs and the catalogue: how the command line names colours, pids, buttons and bind
 //! outputs, and the listing of everything nameable (`neuron2 catalogue`).
 //!
-//! The key grammar and the output vocabulary belong to n2-bindings; this module only adds the
+//! The key grammar and the output vocabulary belong to `n2_settings::bindings`; this module only adds the
 //! optional `key:` prefix and the colour names.
 
 use crate::out::Out;

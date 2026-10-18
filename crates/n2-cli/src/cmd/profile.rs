@@ -171,7 +171,7 @@ fn apply(
     ))
 }
 
-/// Read the device's settings on `store`'s plane into a profile (n2-profile owns what is
+/// Read the device's settings on `store`'s plane into a profile (n2-settings owns what is
 /// captured), with notes on anything that could not be.
 pub fn capture(d: &Device, name: &str, store: Store) -> (Profile, Vec<String>) {
     let loaded = Profile::capture(d, name, store);
