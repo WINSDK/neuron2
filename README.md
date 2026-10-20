@@ -23,7 +23,8 @@ neuron2 polling set 500
 neuron2 brightness set 40
 neuron2 light static ff8000
 neuron2 light look save warm colour ff8000
-neuron2 bind set 0x40 ctrl+s        # button -> key, written to the device
+neuron2 bind set 0x40 ctrl+s        # button -> key, written to the live profile
+neuron2 bind set 0x40 ctrl+s persist  # ... and to the active onboard slot, both read back
 neuron2 profile save work           # capture the device into a profile
 neuron2 profile apply work
 neuron2 polling help                # verbs, arguments, modifier words, examples

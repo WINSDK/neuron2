@@ -49,18 +49,24 @@ kind survives a bulk write.
 
 `Capability` (14 variants, `ALL`, `ops()`, `required_commands()`, `requires_lighting()`, `label()`),
 `Store { Volatile, Persist }` (`byte()`, `from_persist`, `is_persist`; "plane" in docs), `ButtonSlot { Direct, Onboard(1..=5) }`
-(`byte()`, `from_byte`; the button-function profile a record is READ from, D2), `DpiStage { x, y }`
+(`byte()`, `from_byte`, `is_onboard`, `MAX_ONBOARD = 5`, `Display` = `live profile` / `onboard slot N`; the button-function profile
+a record is read from AND written to, D2/C1), `DpiStage { x, y }`
 (`symmetric`), `Rgb` (`new/scale/from_hex/to_hex`, `BLACK/WHITE`), and the device definition model
 deserialized from `devices/*.toml`: `DeviceDef`, `CommandSpec`, `Mode`, `ControlInterface`,
 `DefOrigin`, `Custody`, `ButtonSpec`, `LightingDef`, `LightingProtocol`.
 `DeviceDef` queries: `product_ids`, `owned_event_pids`, `mode_for`, `command`, `has_command`,
 `matches_control_parts(usage_page, usage, feature_len)`, `supports(Capability)`, `capabilities()`,
-`is_operable`, `side_plate_label`, `button(id)`.
+`is_operable`, `side_plate_label`, `button(id)`, `has_button_slot(ButtonSlot)` (Direct always; `Onboard(n)` iff
+`1 <= n <= onboard_profiles`). `onboard_profiles: u8` (TOML root key, default 0 = none declared, `validate_def` rejects > 5)
+is how many onboard button-profile slots the firmware has; the Naga declares 5.
 `ledger` (moved from n2-wire, D6): every opcode as `const X: Op { name, class, id, size, confidence }` - the name is the
 definition's command name (`FIRMWARE_VERSION, SERIAL, DEVICE_MODE_GET/SET, POLLING_GET/SET, POLLING2_GET/SET, DPI_GET/SET,
 DPI_STAGES_GET, DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, BUTTON_FUNCTION_SET/GET, BUTTON_TABLE_GET, BRIGHTNESS_GET/SET,
-BATTERY_LEVEL, CHARGING_STATUS, STORAGE_*`), `ALL`, `by_name`, `MODE_NORMAL=0`, `MODE_DRIVER=3`. `BUTTON_TABLE_GET` (02/84)
-is only `Documented`, not hardware-confirmed. `Capability::ops() -> &[Op]` keys it by capability: the ONE table behind
+BATTERY_LEVEL, CHARGING_STATUS, STORAGE_*, ONBOARD_PROFILE_GET`), `ALL`, `by_name`, `MODE_NORMAL=0`, `MODE_DRIVER=3`.
+`BUTTON_TABLE_GET` (02/84) and `ONBOARD_PROFILE_GET` (05/84, the active onboard slot; read only) are only `Documented`, not
+hardware-confirmed. `BUTTON_ONBOARD_WRITE: Confidence` (`Documented`) records how far an onboard-slot button write (02/0C with
+profile byte 1..=5) is proven: read-back verified by the gate, replug survival documented upstream but not confirmed by this
+project; the CLI says so while it is not `Proven`. `Capability::ops() -> &[Op]` keys it by capability: the ONE table behind
 `required_commands()` (derived: the ops' names), `DeviceDef::supports` and the gate's `require(cap)` (supports + every op
 defined with exactly the ledger opcode).
 Dropped from the original: `dialect`, `events`/`EventMap`, `side_plate_binds` (unknown TOML keys are
@@ -126,7 +132,9 @@ Wire lock names: `Local\neuron2-wire-<fnv>` (Windows), `$XDG_RUNTIME_DIR/neuron2
 `MockDevice::razer(pid, product)` + builders `answering(class,id,&args)`, `refusing(class,id,status)`,
 `parroting()`, `stateful(set:(c,i), get:(c,i))` (a write becomes visible to the getter: use for read-back verify),
 `faulting(Fault)`, runtime `inject(Fault)`, `unplug()`, inspection `log()`, `asked()`, `args_sent(class,id)`,
-`handle()` (a `Transport`). `Fault::{Silence, CrossTalk, Garbage(Vec<u8>), CrcCorrupt, ShortRead(n), Yank, Blip}`.
+`handle()` (a `Transport`). `Fault::{Silence, CrossTalk, Garbage(Vec<u8>), CrcCorrupt, ShortRead(n), Yank, Blip, Pass}` (`Pass`
+serves one conversation normally, to aim a later fault at the Nth). Button registers are keyed `[profile, button, shift]`, so the
+live profile and each onboard slot are independent; `naga_phantom()` answers `05/84` with `NAGA_ACTIVE_SLOT` (1).
 Shared fixtures (REFACTOR_PLAN D5): `TempDir::new(tag)` (`path()`, removed on drop), `on_drop(|| ..) -> OnDrop` (e.g. un-pause
 writes even on panic), `naga_phantom()` / `naga()` (pid 0xA7, every writable register a stateful set/get pair built from the
 ledger, plus the matrix effect and custom-frame row). n2-device has `PollPolicy::TEST` (1 ms x 24, re-arm 12) for phantoms.
@@ -177,6 +185,10 @@ pub mod read {   // typed getters, all `fn f(&Device) -> Result<..>`
     dpi_stages(dev, Store) -> DpiTable{active, stages} (04/86 only), polling_rate (hi-res, else legacy), brightness_percent_in(dev, Store),
     polling_hz, polling_hz_hires -> Option<u32>, brightness_percent, storage -> Storage, button_table -> Vec<u8>,
     button_function(dev, ButtonSlot, button, hypershift) -> ButtonRecord;  decode_dpi_table(&[u8]); polling2_code_to_hz(u8);
+    onboard_profile(dev) -> ButtonSlot          // 05/84, checked against the declared slots (never clamped)
+    button_persist_slot(dev) -> ButtonSlot      // where Persist buttons go: the active onboard slot when the def has
+                                                // `onboard_profile`, else Onboard(1); Unsupported when no slots are declared
+                                                // or the active slot is unreadable (no guessing)
     consts DPI_STAGES_SIZE, DPI_STAGE_STRIDE, MAX_DPI_STAGES (=5);  struct ButtonRecord(pub [u8; 7])  // also at the crate root
 }
 pub mod synth {  // autoprobe: synthesize a DeviceDef from an unknown Razer pipe
@@ -204,7 +216,11 @@ impl WriteGate {
     fn set_polling_hz(u32) -> Result<u32>;                               // exact tiers only: 125/250/500/1000; 2000/4000/8000 on hi-res devices;
                                                                          // returns the rate read back from the getter it wrote through
     fn set_brightness(pct: u8 /*0..=100, >100 is an error*/, Store) -> Result<()>;
-    fn write_button(button: u8, ButtonRecord, Store) -> Result<()>;      // button must be in def.buttons; Persist accepted (BUTTON_PERSIST_PROVEN) but still writes direct profile 0 - see REFACTOR_PLAN C1
+    fn button_slots(Store) -> Result<Vec<ButtonSlot>>;                    // Volatile: [Direct]; Persist: [Direct, read::button_persist_slot]
+                                                                         // resolved before any write; paused/unsupported refuse with no wire traffic
+    fn write_button(button: u8, ButtonRecord, ButtonSlot) -> Result<()>; // exactly that slot (02/0C profile byte), verified by 02/8C on the
+                                                                         // same slot; button must be in def.buttons, slot in def.has_button_slot
+                                                                         // (else BadInput(Button)); no commit/switch step exists (C1)
     fn set_static_colour(Rgb, Store) -> Result<()>;                      // legacy (BlackWidow) is volatile-only: Persist errors
     fn write_frame(&[Rgb]) -> Result<()>;                                // row-major rows*cols custom frame + display + verify (volatile)
     fn set_device_mode(u8) -> Result<()>; fn release_custody() -> Result<()>;   // verified device-mode switch (0x00 / 0x03)
@@ -214,7 +230,8 @@ pub mod payload   { check_dpi, dpi_args, build_dpi_stages_payload, active_index,
 pub mod lightwire { LightReport, static_report, custom_display_report, row_report, frame_reports }   // pure builders
 ```
 Order of every write: not paused -> custody (device mode per `def.custody`, verified, memoized per gate) -> VOLATILE plane ->
-read-back verify on that plane -> (Persist) onboard plane -> verify again. Setter opcodes must equal the ledger's (a definition cannot
+read-back verify on that plane -> (Persist) onboard plane -> verify again. Buttons follow the same order over `button_slots`:
+the live direct profile, then the active onboard slot; callers (n2-settings) stop a button at its first failing slot. Setter opcodes must equal the ledger's (a definition cannot
 redirect `set_dpi`); capabilities come from `DeviceDef::supports`; a lighting write is refused up front if the def has no
 `lighting_state` getter to verify against. Legacy lighting verification is coarse (any non-zero state byte).
 
@@ -261,9 +278,13 @@ pub fn active() -> Option<String>; pub fn set_active(&str) -> Result<()>;   // <
 `Button(u8)` (`FromStr`: decimal/`0x`), `MouseButton`, `DpiStep`, `Output::{Key{mods,usage}, Mouse, Dpi}`
 (`Display`/`FromStr` text form `ctrl+shift+s`, `mouse:back`, `dpi:cycle`; `is_hardware_verified()` is true only for `Key`),
 `key::{parse_key, format_key, usage_for, name_for}`, `record::{encode, decode, stock, read_record(&Device, ButtonSlot, Button)}`,
-`BindingSet { binds }` with `bind/get/len/issues(&DeviceDef)/validate/unverified/diff -> Vec<BindChange>/to_toml/from_toml/
-from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/restore_stock(&WriteGate, Store)/capture(&Device, ButtonSlot)`.
-`ApplyOutcome { written: Vec<Button>, failed: Vec<(Button, anyhow::Error)> }` (errors keep their kind).
+`BindingSet { binds }` with `bind/get/len/issues(&DeviceDef)/validate/check_unverified/unverified/diff -> Vec<BindChange>/to_toml/
+from_toml/from_value_lossy/apply(&WriteGate, Store, allow_unverified) -> ApplyOutcome/apply_in(&WriteGate, &[ButtonSlot],
+allow_unverified)/restore_stock(&WriteGate, Store)/capture(&Device, ButtonSlot)`. `apply`/`restore_stock` write each button to
+`gate.button_slots(store)` in order (live, then onboard on Persist), stopping a button at its first failing slot.
+`ApplyOutcome { written: Vec<Button>, failed: Vec<(Button, anyhow::Error)>, slots: Vec<ButtonSlot> }` (errors keep their kind;
+`slots` is what was targeted, `onboard()` the onboard one) and `slots_label(&[ButtonSlot])` (`live profile + onboard slot 1`) are
+what callers report, so a plane is never claimed that was not written.
 Persisted form: `[[bind]] button = 5, to = "ctrl+s"` (custom serde; `binds` is still the public field).
 Record layout: keyboard `[02,02,mods,usage]` is hardware-confirmed; mouse `[01,01,n]` and DPI `[06,01,n]` (up 1, down 2, cycle 6) are
 UNVERIFIED guesses from the documented category table and are refused by `apply` unless `allow_unverified`.
@@ -272,9 +293,14 @@ UNVERIFIED guesses from the documented category table and are refused by `apply`
 
 `Profile { name, dpi, dpi_stages, polling_hz, brightness, look, bindings, persist }` (`store()` maps `persist` to a `Store`) with `new/is_empty/range_issues/
 device_gaps(&DeviceDef)/summary/diff(&Profile) -> Vec<Change>/apply(&Device, &ApplyOptions) -> ApplyReport{applied,
-skipped, backup}`; `migrate::{parse, render}` (`Loaded {profile, warnings}`); `backup::Backup::{capture, save_in, load, list, restore}`;
-`name_conflict`. `Profile::capture(&Device, name, Store) -> Loaded` reads DPI/stages/polling/brightness/buttons from that plane
-(look is not readable; REFACTOR_PLAN C4). Range limits come from `n2_device::writes::payload` (C3). Apply: ranges fail up front,
+skipped, backups: Vec<(ButtonSlot, PathBuf)>, button_slots}`; `migrate::{parse, render}` (`Loaded {profile, warnings}`);
+`backup::Backup::{capture(&Device, ButtonSlot, time), save_in, load, list, button_slot, restore(&WriteGate)}` (a backup records its
+slot; `restore` writes back into THAT slot only, refusing a slot the device does not declare; files are
+`buttons-<pid>-<time>.toml` for the live profile and `...-slot<N>.toml` for onboard slot N); `name_conflict`. A bindings apply
+resolves its slots first (a persisted apply on a device without onboard slots skips `bindings` with the reason and writes no
+button), backs up each slot, then writes; button lines read `button 64 = ctrl+s (live profile + onboard slot 1)`.
+`Profile::capture(&Device, name, Store) -> Loaded` reads DPI/stages/polling/brightness from that plane and buttons from the slot
+that plane's writes end in (Volatile: live profile; Persist: `read::button_persist_slot`) (look is not readable; REFACTOR_PLAN C4). Range limits come from `n2_device::writes::payload` (C3). Apply: ranges fail up front,
 device gaps/failed writes become `skipped` entries and the rest still go.
 
 ## n2-cli layout (D, additive note)

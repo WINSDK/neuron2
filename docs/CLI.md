@@ -30,7 +30,7 @@ They go after the arguments, in any order.
 | `safe` | read-only: every device write is refused (`writes are paused`) | any command |
 | `on PID` | act on the device with this pid (`00a8`, `0xA8`) when several are connected | any command |
 | `volatile` | session only: do not write onboard memory | `dpi set`, `dpi stages set`, `brightness set`, `light static`, `light keys`, `light look apply`, `profile apply` |
-| `persist` | store onboard (buttons: not hardware-proven; profiles: flash when applied) | `bind set`, `bind clear`, `profile apply`, `profile save` |
+| `persist` | store onboard (buttons: the live profile and the active onboard slot, each read back; profiles: flash when applied) | `bind set`, `bind clear`, `profile apply`, `profile save` |
 | `unverified` | also write encodings that are not hardware-verified (mouse and DPI-step binds) | `bind set`, `profile apply` |
 | `dry` | show what would be written, write nothing | `adopt` |
 | `all` | print everything; do not cut tall output to the terminal height | any command |
@@ -89,7 +89,7 @@ $ neuron2 dpi set 1600
 
 Bad input (a DPI of 50, polling at 750 Hz, a stage that is not in the list) is rejected **before**
 anything is sent. Writes default to onboard; `volatile` keeps them to the session. Buttons are the
-exception, see [bind](#bind).
+exception: they default to the live profile and go onboard only with `persist`, see [bind](#bind).
 
 ## Devices
 
@@ -163,14 +163,38 @@ Buttons are the ids in the device definition (decimal, or hex with `0x`). Output
 Each listed button's current function read from the device (slot 0, the default, is the live
 profile; 1 to 5 are the onboard slots).
 
+The firmware keeps one button table per profile: the live (direct) profile 0, which is what the
+buttons do right now and is lost on a replug, and onboard slots 1 to 5 (as many as the device
+definition declares with `onboard_profiles`), stored in the device. The active onboard slot is
+the one the firmware loads; neuron2 reads it (`05/84`) and never switches it.
+
 ### `bind set BUTTON OUTPUT`
 Writes the button function and reads it back. Only keyboard encodings are confirmed on hardware;
 `mouse:` and `dpi:` binds are refused unless `unverified`. Buttons are written to the live profile
-by default; `persist` asks the writer to store them onboard, which is **not hardware-proven** (see
-"Known limits").
+by default. With `persist` the same record is written to the live profile and then to the active
+onboard slot, each verified by reading that slot back; the title names exactly what was written
+(`bind set (live profile + onboard slot 1)`) and there is one row per slot:
+
+```
+$ neuron2 bind set 0x40 a persist | cat
++-------------------------------------------------------------------+
+| bind set (live profile + onboard slot 1)                          |
++----------------------------+-------+-----------+-------+----------+
+| FIELD                      | WAS   | REQUESTED | NOW   | RESULT   |
++----------------------------+-------+-----------+-------+----------+
+| button 64 (live profile)   | key:1 | key:a     | key:a | verified |
+| button 64 (onboard slot 1) | key:1 | key:a     | key:a | verified |
++----------------------------+-------+-----------+-------+----------+
+```
+
+followed by a `notes` table: `written to onboard slot 1 (the active one), verified by read-back;
+replug survival not yet confirmed on hardware` (see "Known limits"). A device whose definition declares no onboard slots,
+or whose active slot cannot be read, refuses `persist` before anything is written. If the live
+write fails, the onboard slot is not touched.
 
 ### `bind clear BUTTON`, `bind clear all`
-Back to the factory function. Modifier: `persist`.
+Back to the factory function, in the live profile, or with `persist` in the live profile and the
+active onboard slot.
 
 ## Profiles
 
@@ -181,11 +205,11 @@ A profile is a named bundle (DPI, stages, polling, brightness, a look, bindings,
 | --- | --- |
 | `profile` | Saved profiles, `*` marks the last applied. |
 | `profile NAME` | One profile, field by field, plus load warnings. |
-| `profile apply NAME [volatile\|persist] [unverified]` | Write every set field; fields are independent, a field the device lacks or refuses is reported as skipped and the rest still go. Binding writes are preceded by a backup of the button table. |
-| `profile save NAME [look NAME] [persist]` | Capture the device's settings (DPI, stages, polling, brightness, bindings): the live session plane, or with `persist` the onboard plane (what survives a replug), which also marks the profile to flash when applied. Lighting cannot be read back, so add a saved look with `look`. |
+| `profile apply NAME [volatile\|persist] [unverified]` | Write every set field; fields are independent, a field the device lacks or refuses is reported as skipped and the rest still go. Bindings of a persisting profile go to the live profile and the active onboard slot (each `applied` line names the slots: `button 64 = ctrl+s (live profile + onboard slot 1)`); a device without onboard slots skips `bindings` with the reason. Binding writes are preceded by a backup of each button table about to change (one `backup` row per slot). |
+| `profile save NAME [look NAME] [persist]` | Capture the device's settings (DPI, stages, polling, brightness, bindings): the live session plane, or with `persist` the onboard plane (what survives a replug: bindings from the active onboard slot), which also marks the profile to flash when applied. Lighting cannot be read back, so add a saved look with `look`. |
 | `profile delete NAME` | Delete. |
 | `profile diff A [B]` | Field-level differences between two profiles, or A against the connected device (read on the plane A targets: onboard when A persists, live otherwise). |
-| `profile backup` | Write each connected device's settings and button table under `backups/`. |
+| `profile backup` | Write each connected device's settings and button tables (the live profile, and the active onboard slot when the device has one) under `backups/`. |
 
 A profile with out-of-range values is rejected before any write. A profile named like a verb
 (`apply`, `save`, ...) cannot be shown by `profile NAME`; pick another name.
@@ -242,8 +266,14 @@ a firmware button function written into the device, or it does not exist.
 
 - Mouse-button and DPI-step button records follow the documented category layout but are not
   hardware-confirmed, hence `unverified`.
-- Button `persist` goes through the same direct-profile write as the volatile path; whether it
-  survives a replug on a given device is unproven.
+- Button `persist` writes the active onboard slot (`02/0C` with profile byte 1..5) and verifies it
+  by reading that slot back (`02/8C`). The encoding comes from the original project's protocol
+  ledger and third-party Naga V2 Pro tools (one writes slot 1 and reads it back, another reports it
+  survives a power cycle); neuron2 has not yet confirmed on hardware that the slot survives a
+  replug, nor that the live profile is reloaded from it. To confirm on your mouse: `neuron2 bind
+  set 0x40 f13 persist`, check `neuron2 bind slot 1` (or the slot named in the output), unplug and
+  replug (or power-cycle) the mouse, then `neuron2 bind` and press the key. Undo with `neuron2 bind
+  clear all persist`.
 - Per-key lighting maps are volatile only, and only on devices with a custom-frame command.
 - Lighting colours cannot be read back, so captured profiles carry no look.
 - `adopt` needs a device that answers the Razer getters; its output is a best-effort definition.
