@@ -3,8 +3,8 @@
 //! crate does not model (macros, layers set by other software) round-trip too.
 
 use crate::bindings::{ApplyOutcome, Button, read_record};
-use anyhow::{Context, Result, bail};
-use n2_data::{ButtonSlot, Store};
+use anyhow::{Context, Result, bail, ensure};
+use n2_data::{ButtonSlot, ErrorKind, Subject};
 use n2_device::{ButtonRecord, Device, WriteGate};
 use n2_wire::hex::{from_hex, to_hex};
 use serde::{Deserialize, Serialize};
@@ -69,9 +69,28 @@ impl Backup {
         })
     }
 
+    /// `buttons-<pid>-<time>.toml` for the live profile, `buttons-<pid>-<time>-slot<N>.toml` for
+    /// onboard slot N (a persisted apply backs up both, taken at the same second).
     #[must_use]
     pub fn filename(&self) -> String {
-        format!("buttons-{:04x}-{}.toml", self.pid, self.unix_time)
+        if self.slot == 0 {
+            format!("buttons-{:04x}-{}.toml", self.pid, self.unix_time)
+        } else {
+            format!(
+                "buttons-{:04x}-{}-slot{}.toml",
+                self.pid, self.unix_time, self.slot
+            )
+        }
+    }
+
+    /// The button profile this backup was read from, and is restored into.
+    pub fn button_slot(&self) -> Result<ButtonSlot> {
+        ButtonSlot::from_byte(self.slot).with_context(|| {
+            ErrorKind::BadInput(Subject::Button).error(format!(
+                "backup names button profile slot {}, which does not exist (0 live, 1..=5 onboard)",
+                self.slot
+            ))
+        })
     }
 
     pub fn to_toml(&self) -> Result<String> {
@@ -127,9 +146,11 @@ impl Backup {
         v
     }
 
-    /// Write the saved records back through `gate`, verified by the gate. The backup must be
-    /// for the same device (pid).
-    pub fn restore(&self, gate: &WriteGate<'_>, store: Store) -> Result<ApplyOutcome> {
+    /// Write the saved records back through `gate` into the slot they were read from
+    /// ([`Backup::slot`]: a live-profile backup restores the live profile, an onboard one that
+    /// onboard slot), each verified by the gate on that slot. The backup must be for the same
+    /// device (pid), and its slot one the device declares; both are checked before any write.
+    pub fn restore(&self, gate: &WriteGate<'_>) -> Result<ApplyOutcome> {
         let dev = gate.device();
         if dev.pid != self.pid {
             bail!(
@@ -138,7 +159,18 @@ impl Backup {
                 dev.pid
             );
         }
-        let mut outcome = ApplyOutcome::default();
+        let slot = self.button_slot()?;
+        ensure!(
+            dev.def.has_button_slot(slot),
+            ErrorKind::BadInput(Subject::Button).error(format!(
+                "backup is of the {slot}, which '{}' does not have",
+                dev.def.name
+            ))
+        );
+        let mut outcome = ApplyOutcome {
+            slots: vec![slot],
+            ..ApplyOutcome::default()
+        };
         for b in &self.buttons {
             let Some(rec) = record_from_hex(&b.record) else {
                 outcome.failed.push((
@@ -147,7 +179,7 @@ impl Backup {
                 ));
                 continue;
             };
-            match gate.write_button(b.id, ButtonRecord(rec), store) {
+            match gate.write_button(b.id, ButtonRecord(rec), slot) {
                 Ok(()) => outcome.written.push(Button(b.id)),
                 Err(e) => outcome.failed.push((Button(b.id), e)),
             }
@@ -185,6 +217,14 @@ mod tests {
         let b = sample();
         assert_eq!(Backup::from_toml(&b.to_toml().unwrap()).unwrap(), b);
         assert_eq!(b.filename(), "buttons-00a7-1700000000.toml");
+        let onboard = Backup { slot: 2, ..b };
+        assert_eq!(onboard.filename(), "buttons-00a7-1700000000-slot2.toml");
+        assert_eq!(onboard.button_slot().unwrap(), ButtonSlot::Onboard(2));
+        let bad = Backup { slot: 7, ..onboard };
+        assert_eq!(
+            n2_data::kind_of(&bad.button_slot().unwrap_err()),
+            Some(ErrorKind::BadInput(Subject::Button))
+        );
     }
 
     #[test]

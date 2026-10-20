@@ -16,4 +16,4 @@ mod set;
 
 pub use output::{Button, DpiStep, MouseButton, Output};
 pub use record::{decode, encode, read_record};
-pub use set::{ApplyOutcome, BindChange, BindingSet};
+pub use set::{ApplyOutcome, BindChange, BindingSet, slots_label};

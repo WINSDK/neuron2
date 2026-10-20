@@ -287,6 +287,7 @@ pub(crate) mod tests {
                     stock_usage: 0x1f,
                 },
             ],
+            onboard_profiles: 0,
             custody: Custody::Firmware,
         }
     }

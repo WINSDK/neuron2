@@ -109,8 +109,15 @@ impl fmt::Display for BindChange {
 /// failure keeps its error (and so its [`ErrorKind`]); render it with `{:#}`.
 #[derive(Debug, Default)]
 pub struct ApplyOutcome {
+    /// Buttons written AND verified in every slot of [`ApplyOutcome::slots`].
     pub written: Vec<Button>,
+    /// Buttons that were not; a button whose live write landed but whose onboard write failed is
+    /// here (its error names the slot).
     pub failed: Vec<(Button, anyhow::Error)>,
+    /// The button profiles each write targeted, in write order: the live profile alone, or the
+    /// live profile then the onboard slot on a persisted write. What the caller reports as the
+    /// plane, so it never claims a slot that was not written.
+    pub slots: Vec<ButtonSlot>,
 }
 
 impl ApplyOutcome {
@@ -118,6 +125,36 @@ impl ApplyOutcome {
     pub fn is_clean(&self) -> bool {
         self.failed.is_empty()
     }
+
+    /// The onboard slot this outcome wrote, if any.
+    #[must_use]
+    pub fn onboard(&self) -> Option<ButtonSlot> {
+        self.slots.iter().copied().find(|s| s.is_onboard())
+    }
+}
+
+/// `live profile` or `live profile + onboard slot N`: how a list of written slots reads.
+#[must_use]
+pub fn slots_label(slots: &[ButtonSlot]) -> String {
+    slots
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+/// Write `rec` to `button` in every slot of `slots`, in order, each verified by the gate. Stops at
+/// the first slot that fails, so a failed live write never reaches the onboard slot.
+fn write_in(
+    gate: &WriteGate<'_>,
+    button: u8,
+    rec: n2_device::ButtonRecord,
+    slots: &[ButtonSlot],
+) -> Result<()> {
+    for &slot in slots {
+        gate.write_button(button, rec, slot)?;
+    }
+    Ok(())
 }
 
 impl BindingSet {
@@ -274,10 +311,12 @@ impl BindingSet {
         (set, warnings)
     }
 
-    /// Write every bind to the device through `gate`. All-or-nothing up front: the set is
-    /// validated against the device's button table (and unverified encodings refused unless
-    /// `allow_unverified`) before the first write. Per-button write failures are collected, not
-    /// fatal, and not rolled back.
+    /// Write every bind to the device through `gate`, on `store`'s button slots
+    /// ([`WriteGate::button_slots`]: the live profile, plus the active onboard slot when
+    /// persisting). All-or-nothing up front: the set is validated against the device's button
+    /// table (and unverified encodings refused unless `allow_unverified`), and the slots resolved,
+    /// before the first write. Per-button write failures are collected, not fatal, and not rolled
+    /// back.
     pub fn apply(
         &self,
         gate: &WriteGate<'_>,
@@ -285,6 +324,37 @@ impl BindingSet {
         allow_unverified: bool,
     ) -> Result<ApplyOutcome> {
         self.validate(&gate.device().def)?;
+        self.check_unverified(allow_unverified)?;
+        let slots = gate.button_slots(store)?;
+        self.apply_in(gate, &slots, allow_unverified)
+    }
+
+    /// [`apply`](Self::apply) into slots the caller already resolved (e.g. after backing each one
+    /// up), in order.
+    pub fn apply_in(
+        &self,
+        gate: &WriteGate<'_>,
+        slots: &[ButtonSlot],
+        allow_unverified: bool,
+    ) -> Result<ApplyOutcome> {
+        self.validate(&gate.device().def)?;
+        self.check_unverified(allow_unverified)?;
+        let mut outcome = ApplyOutcome {
+            slots: slots.to_vec(),
+            ..ApplyOutcome::default()
+        };
+        for (&button, &out) in &self.binds {
+            match write_in(gate, button.0, encode(out), slots) {
+                Ok(()) => outcome.written.push(button),
+                Err(e) => outcome.failed.push((button, e)),
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// Refuse (kind `Unverified`) when the set holds an encoding that is not hardware-confirmed,
+    /// unless `allow_unverified`.
+    pub fn check_unverified(&self, allow_unverified: bool) -> Result<()> {
         if !allow_unverified {
             let un = self.unverified();
             if !un.is_empty() {
@@ -298,17 +368,11 @@ impl BindingSet {
                 )));
             }
         }
-        let mut outcome = ApplyOutcome::default();
-        for (&button, &out) in &self.binds {
-            match gate.write_button(button.0, encode(out), store) {
-                Ok(()) => outcome.written.push(button),
-                Err(e) => outcome.failed.push((button, e)),
-            }
-        }
-        Ok(outcome)
+        Ok(())
     }
 
-    /// Return every button the definition lists to its factory function.
+    /// Return every button the definition lists to its factory function, on `store`'s button
+    /// slots (see [`apply`](Self::apply)).
     pub fn restore_stock(gate: &WriteGate<'_>, store: Store) -> Result<ApplyOutcome> {
         let def = &gate.device().def;
         if def.buttons.is_empty() {
@@ -316,9 +380,13 @@ impl BindingSet {
                 ErrorKind::Unsupported.error(format!("{} lists no reassignable buttons", def.name))
             );
         }
-        let mut outcome = ApplyOutcome::default();
+        let slots = gate.button_slots(store)?;
+        let mut outcome = ApplyOutcome {
+            slots: slots.clone(),
+            ..ApplyOutcome::default()
+        };
         for spec in &def.buttons {
-            match gate.write_button(spec.id, record::stock(spec.stock_usage), store) {
+            match write_in(gate, spec.id, record::stock(spec.stock_usage), &slots) {
                 Ok(()) => outcome.written.push(Button(spec.id)),
                 Err(e) => outcome.failed.push((Button(spec.id), e)),
             }
@@ -397,6 +465,7 @@ mod tests {
                     stock_usage: 0x1f,
                 },
             ],
+            onboard_profiles: 0,
             custody: Custody::Firmware,
         }
     }

@@ -13,19 +13,23 @@ pub struct ApplyOptions {
     /// hardware-confirmed.
     pub allow_unverified: bool,
     /// When set and the profile carries bindings, the device's current button table is saved here
-    /// first; if the backup cannot be made the bindings are NOT written.
+    /// first, one file per button slot about to be written (the live profile, and the onboard slot
+    /// on a persisted apply); if a backup cannot be made the bindings are NOT written.
     pub backup_dir: Option<PathBuf>,
 }
 
 /// What an apply did.
 #[derive(Default)]
 pub struct ApplyReport {
-    /// One line per write that landed (and was verified by the gate).
+    /// One line per write that landed (and was verified by the gate). A button line names the
+    /// slots it was written to (`button 64 = ctrl+s (live profile + onboard slot 1)`).
     pub applied: Vec<String>,
     /// `(field, reason)` for everything that did not land.
     pub skipped: Vec<(String, String)>,
-    /// Where the pre-write button backup went, if one was taken.
-    pub backup: Option<PathBuf>,
+    /// Where the pre-write button backups went: one per slot about to be written, in write order.
+    pub backups: Vec<(ButtonSlot, PathBuf)>,
+    /// The button slots the bindings were written to (empty when no binding was attempted).
+    pub button_slots: Vec<ButtonSlot>,
 }
 
 impl ApplyReport {
@@ -159,25 +163,44 @@ impl Profile {
         opts: &ApplyOptions,
         r: &mut ApplyReport,
     ) {
+        // Where the bindings go, resolved before the backup and before any write: a persisted
+        // apply that has no onboard slot to target writes no binding at all.
+        let slots = match set
+            .validate(&gate.device().def)
+            .and_then(|()| set.check_unverified(opts.allow_unverified))
+            .and_then(|()| gate.button_slots(store))
+        {
+            Ok(s) => s,
+            Err(e) => {
+                r.skipped.push(("bindings".into(), format!("{e:#}")));
+                return;
+            }
+        };
         if let Some(dir) = &opts.backup_dir {
-            let saved = Backup::capture(gate.device(), ButtonSlot::Direct, now_unix())
-                .and_then(|b| b.save_in(dir));
-            match saved {
-                Ok(p) => r.backup = Some(p),
-                Err(e) => {
-                    r.skipped.push((
-                        "bindings".into(),
-                        format!("not written: could not back up the button table first ({e:#})"),
-                    ));
-                    return;
+            let now = now_unix();
+            for &slot in &slots {
+                let saved = Backup::capture(gate.device(), slot, now).and_then(|b| b.save_in(dir));
+                match saved {
+                    Ok(p) => r.backups.push((slot, p)),
+                    Err(e) => {
+                        r.skipped.push((
+                            "bindings".into(),
+                            format!(
+                                "not written: could not back up the {slot} button table first ({e:#})"
+                            ),
+                        ));
+                        return;
+                    }
                 }
             }
         }
-        match set.apply(gate, store, opts.allow_unverified) {
+        match set.apply_in(gate, &slots, opts.allow_unverified) {
             Ok(out) => {
+                r.button_slots.clone_from(&out.slots);
+                let label = crate::bindings::slots_label(&out.slots);
                 for b in &out.written {
                     if let Some(o) = set.get(*b) {
-                        r.applied.push(format!("button {b} = {o}"));
+                        r.applied.push(format!("button {b} = {o} ({label})"));
                     }
                 }
                 for (b, why) in out.failed {

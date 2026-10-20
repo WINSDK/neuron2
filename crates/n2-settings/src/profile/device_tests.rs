@@ -13,14 +13,19 @@ use n2_device::{WriteGate, set_writes_paused};
 use n2_testkit::MockDevice;
 use std::sync::Arc;
 
-/// Every listed button starts on its factory record in the direct profile.
+/// Every listed button starts on its factory record in the direct profile and in the active
+/// onboard slot.
 fn mock() -> Arc<MockDevice> {
     let mut m = n2_testkit::naga_phantom();
     for b in builtin_def("naga").unwrap().buttons {
-        m = m.seeding((0x02, 0x8C), &[0, b.id, 0, 2, 1, 0, b.stock_usage]);
+        for slot in [0, n2_testkit::NAGA_ACTIVE_SLOT] {
+            m = m.seeding((0x02, 0x8C), &[slot, b.id, 0, 2, 1, 0, b.stock_usage]);
+        }
     }
     Arc::new(m)
 }
+
+const ONBOARD: ButtonSlot = ButtonSlot::Onboard(n2_testkit::NAGA_ACTIVE_SLOT);
 
 fn naga(m: &Arc<MockDevice>) -> Device {
     Device::with_transport(builtin_def("naga").unwrap(), 0xA7, Box::new(m.handle()))
@@ -130,6 +135,148 @@ fn persist_lands_on_both_planes_and_volatile_leaves_the_onboard_plane_alone() {
 }
 
 #[test]
+fn persisted_bindings_land_on_the_onboard_slot_and_capture_reads_them_there() {
+    let _l = n2_testkit::lock();
+    let m = mock();
+    let d = naga(&m);
+    let mut p = Profile::new("x");
+    p.bindings = Some(one_bind("ctrl+s"));
+    p.persist = true;
+    let r = p.apply(&d, &ApplyOptions::default()).unwrap();
+    assert!(r.is_complete(), "{r}");
+    assert_eq!(r.button_slots, vec![ButtonSlot::Direct, ONBOARD]);
+    assert_eq!(
+        r.applied,
+        vec!["button 64 = ctrl+s (live profile + onboard slot 1)".to_string()]
+    );
+    let want = crate::bindings::record::encode("ctrl+s".parse().unwrap());
+    assert_eq!(read_record(&d, ONBOARD, Button(0x40)).unwrap(), want);
+
+    // A session-only apply rebinds the live profile only.
+    let mut q = Profile::new("y");
+    q.bindings = Some(one_bind("a"));
+    let r = q.apply(&d, &ApplyOptions::default()).unwrap();
+    assert_eq!(r.applied, vec!["button 64 = a (live profile)".to_string()]);
+    assert_eq!(read_record(&d, ONBOARD, Button(0x40)).unwrap(), want);
+
+    // Capture on each plane reads that plane's slot.
+    let onboard = Profile::capture(&d, "snap", Store::Persist).profile;
+    let live = Profile::capture(&d, "snap", Store::Volatile).profile;
+    let b = |p: &Profile| p.bindings.as_ref().unwrap().get(Button(0x40));
+    assert_eq!(b(&onboard), p.bindings.as_ref().unwrap().get(Button(0x40)));
+    assert_eq!(b(&live), q.bindings.as_ref().unwrap().get(Button(0x40)));
+    assert_eq!(
+        p.diff(&onboard)
+            .iter()
+            .filter(|c| c.field == "bind.64")
+            .count(),
+        0,
+        "the persisted profile matches the device's onboard slot"
+    );
+}
+
+#[test]
+fn a_persisted_apply_without_an_onboard_slot_skips_the_bindings_and_says_why() {
+    let _l = n2_testkit::lock();
+    let m = mock();
+    let mut def = builtin_def("naga").unwrap();
+    def.onboard_profiles = 0;
+    let d = Device::with_transport(def, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
+    let mut p = Profile::new("x");
+    p.dpi = Some(800);
+    p.bindings = Some(one_bind("ctrl+s"));
+    p.persist = true;
+    let r = p.apply(&d, &ApplyOptions::default()).unwrap();
+    assert_eq!(r.applied, vec!["dpi 800".to_string()], "{r}");
+    assert_eq!(r.skipped.len(), 1, "{r}");
+    assert_eq!(r.skipped[0].0, "bindings");
+    assert!(r.skipped[0].1.contains("no onboard button profiles"), "{r}");
+    assert!(r.button_slots.is_empty());
+    assert!(m.args_sent(2, 0x0C).is_empty(), "not even the live profile");
+    // capturing the onboard plane says the same instead of reading the live profile
+    let c = Profile::capture(&d, "snap", Store::Persist);
+    assert!(c.profile.bindings.is_none());
+    assert!(
+        c.warnings.iter().any(|w| w.starts_with("buttons")),
+        "{:?}",
+        c.warnings
+    );
+}
+
+#[test]
+fn a_persisted_apply_backs_up_each_slot_and_each_backup_restores_its_own_slot() {
+    let _l = n2_testkit::lock();
+    let tmp = n2_testkit::TempDir::new("bk2");
+    let m = mock();
+    let d = naga(&m);
+    let mut p = Profile::new("x");
+    p.bindings = Some(one_bind("ctrl+s"));
+    p.persist = true;
+    let r = p
+        .apply(
+            &d,
+            &ApplyOptions {
+                backup_dir: Some(tmp.path().to_path_buf()),
+                ..ApplyOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(r.is_complete(), "{r}");
+    assert_eq!(r.backups.len(), 2, "one per slot written");
+    assert_eq!(
+        r.backups.iter().map(|b| b.0).collect::<Vec<_>>(),
+        vec![ButtonSlot::Direct, ONBOARD]
+    );
+    let live = Backup::load(&r.backups[0].1).unwrap();
+    let onboard = Backup::load(&r.backups[1].1).unwrap();
+    assert_eq!((live.slot, onboard.slot), (0, n2_testkit::NAGA_ACTIVE_SLOT));
+    assert!(
+        r.backups[1]
+            .1
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with("-slot1.toml")
+    );
+    // The onboard backup (taken before the write: factory records) goes back to slot 1 only.
+    let gate = WriteGate::new(&d).unwrap();
+    let n = m.args_sent(2, 0x0C).len();
+    let out = onboard.restore(&gate).unwrap();
+    assert!(out.is_clean(), "{out:?}");
+    assert_eq!(out.slots, vec![ONBOARD]);
+    let sent = m.args_sent(2, 0x0C);
+    assert!(
+        sent[n..]
+            .iter()
+            .all(|a| a[0] == n2_testkit::NAGA_ACTIVE_SLOT),
+        "every restore write addressed slot 1"
+    );
+    assert_eq!(
+        read_record(&d, ONBOARD, Button(0x40)).unwrap(),
+        crate::bindings::record::stock(0x1E)
+    );
+    assert_ne!(
+        read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
+        crate::bindings::record::stock(0x1E),
+        "the live profile still holds the bind"
+    );
+    assert!(live.restore(&gate).unwrap().is_clean());
+    assert_eq!(
+        read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
+        crate::bindings::record::stock(0x1E)
+    );
+    // A backup of a slot the device does not have is refused before any write.
+    let mut bad = Backup::load(&r.backups[1].1).unwrap();
+    bad.slot = 5;
+    let mut three = builtin_def("naga").unwrap();
+    three.onboard_profiles = 3;
+    let d3 = Device::with_transport(three, 0xA7, Box::new(m.handle())).with_poll(PollPolicy::TEST);
+    let n = m.args_sent(2, 0x0C).len();
+    assert!(bad.restore(&WriteGate::new(&d3).unwrap()).is_err());
+    assert_eq!(m.args_sent(2, 0x0C).len(), n);
+}
+
+#[test]
 fn per_key_look_paints_a_custom_frame() {
     let _l = n2_testkit::lock();
     let m = mock();
@@ -233,7 +380,7 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     let before = crate::bindings::record::encode("x".parse().unwrap());
     WriteGate::new(&d)
         .unwrap()
-        .write_button(0x40, before, Store::Volatile)
+        .write_button(0x40, before, ButtonSlot::Direct)
         .unwrap();
 
     let mut p = Profile::new("x");
@@ -244,7 +391,13 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     };
     let r = p.apply(&d, &opts).unwrap();
     assert!(r.is_complete(), "{r}");
-    let path = r.backup.unwrap();
+    assert_eq!(
+        r.backups.len(),
+        1,
+        "a live apply backs up the live profile only"
+    );
+    assert_eq!(r.backups[0].0, ButtonSlot::Direct);
+    let path = r.backups[0].1.clone();
     assert_ne!(
         read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
         before
@@ -253,9 +406,7 @@ fn backup_is_taken_before_bindings_and_restores_the_old_record() {
     let bk = Backup::load(&path).unwrap();
     assert_eq!(bk.pid, 0xA7);
     assert_eq!(bk.buttons.len(), d.def.buttons.len());
-    let out = bk
-        .restore(&WriteGate::new(&d).unwrap(), Store::Volatile)
-        .unwrap();
+    let out = bk.restore(&WriteGate::new(&d).unwrap()).unwrap();
     assert!(out.is_clean(), "{out:?}");
     assert_eq!(
         read_record(&d, ButtonSlot::Direct, Button(0x40)).unwrap(),
@@ -300,10 +451,7 @@ fn restore_refuses_a_backup_for_another_device() {
         slot: 0,
         buttons: Vec::new(),
     };
-    assert!(
-        bk.restore(&WriteGate::new(&d).unwrap(), Store::Volatile)
-            .is_err()
-    );
+    assert!(bk.restore(&WriteGate::new(&d).unwrap()).is_err());
 }
 
 #[test]

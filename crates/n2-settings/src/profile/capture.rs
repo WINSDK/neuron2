@@ -15,8 +15,10 @@ impl Profile {
     ///
     /// `store` is the plane captured, and becomes the profile's `persist`: `Persist` reads what
     /// the device keeps onboard (what survives a replug), `Volatile` the live session state. DPI,
-    /// stages and matrix brightness are kept per plane; polling has one value; buttons are read
-    /// from the direct profile (slot 0), the one button writes land in.
+    /// stages and matrix brightness are kept per plane; polling has one value. Buttons are read
+    /// from the slot a write on that plane lands in last: the live direct profile for `Volatile`,
+    /// the device's persist slot ([`read::button_persist_slot`], its active onboard profile) for
+    /// `Persist`, so a persisted apply captures back what it wrote.
     pub fn capture(device: &Device, name: &str, store: Store) -> Loaded {
         let def = &device.def;
         let mut p = Profile::new(name);
@@ -62,7 +64,11 @@ impl Profile {
             }
         }
         if def.supports(Capability::ButtonFunction) && !def.buttons.is_empty() {
-            match BindingSet::capture(device, ButtonSlot::Direct) {
+            let slot = match store {
+                Store::Volatile => Ok(ButtonSlot::Direct),
+                Store::Persist => read::button_persist_slot(device),
+            };
+            match slot.and_then(|s| BindingSet::capture(device, s)) {
                 Ok((set, notes)) => {
                     w.extend(notes);
                     p.bindings = Some(set);
