@@ -19,6 +19,7 @@ name = "n2-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "n2-data",
  "n2-device",
  "n2-fs",

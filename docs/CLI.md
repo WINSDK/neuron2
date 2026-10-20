@@ -33,7 +33,7 @@ They go after the arguments, in any order.
 | `persist` | store onboard (buttons: the live profile and the active onboard slot, each read back; profiles: flash when applied) | `bind set`, `bind clear`, `profile apply`, `profile save` |
 | `unverified` | also write encodings that are not hardware-verified (mouse and DPI-step binds) | `bind set`, `profile apply` |
 | `dry` | show what would be written, write nothing | `adopt` |
-| `all` | print everything; do not cut tall output to the terminal height | any command |
+| `all` | print everything inline: no pager, even when the output is taller than the terminal | any command |
 
 A modifier a verb does not take is a usage error before anything is sent. Reads take the first
 matching device; **writes refuse to guess** and stop with `several devices match` until `on PID`
@@ -50,15 +50,29 @@ stdout is a pipe or file, or `NO_COLOR` is set, or `TERM=dumb`, they are plain A
 scripts never see box glyphs. `NEURON2_TABLE=unicode|ascii` overrides the guess. Errors are never
 tables; they go to stderr.
 
-Tables are fitted to the terminal width: the console window width on Windows, else `COLUMNS`,
+Tables are fitted to the terminal width: `COLUMNS` when set, else the terminal's width,
 else 100 on a terminal (piped output is not wrapped unless `COLUMNS` says so). Wide tables shrink
 their widest columns first and wrap text at word boundaries; below 40 columns each row becomes a
 `HEADER: value` block.
 
-When stdout is a terminal and the output is taller than the window (height minus two lines, from
-the console or `LINES`), the bottom stays on screen: the tallest tables lose their top rows to one
-`… N more rows (add: all)` row, titles and headers stay, and the `next` table is never cut. Add
-`all` to print everything. A pipe always gets everything.
+When stdout and stdin are both terminals and the output has more lines than the terminal has
+rows, it opens in a scrolling pager on the alternate screen, like `less -X`: quitting restores
+what the terminal showed before and prints nothing, and the exit code is unchanged. Nothing is
+ever cut. The pager shows the output a screen at a time with a reverse-video status line
+(`lines 1-38 of 212  (q quit, j/k, ctrl+d/u, space/b, g/G)`); resizing the window re-fits the
+tables to the new width.
+
+| Keys | Action |
+|---|---|
+| `j`, Down, Enter | line down |
+| `k`, Up | line up |
+| Ctrl+D / Ctrl+U | half page down / up |
+| Space, PageDown, Ctrl+F / `b`, PageUp, Ctrl+B | page down / up (one line of overlap) |
+| `g`, Home / `G`, End | top / bottom |
+| `q`, Esc, Ctrl+C | quit |
+
+A pipe, a redirect, output that fits, a missing terminal size, or the `all` word prints
+everything inline with no escape sequences. Errors go to stderr and are never paged.
 
 ## Writes: what "verified" means
 

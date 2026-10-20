@@ -101,7 +101,7 @@ pub const MODIFIERS: [(&str, &str, &str); 7] = [
     ("dry", "show what would be written, write nothing", "adopt"),
     (
         "all",
-        "print everything: do not cut tall output to the terminal height",
+        "print everything inline: no pager, even when the output is taller than the terminal",
         "any command",
     ),
 ];
@@ -472,7 +472,7 @@ pub fn group(name: &str) -> Option<&'static GroupSpec> {
     GROUPS.iter().find(|g| g.name == name)
 }
 
-/// The title of the table that ends every submenu; the height fitting never cuts it.
+/// The title of the table that ends every submenu.
 pub const NEXT_TITLE: &str = "next";
 
 /// The "next" table: concrete command lines to run from here, one per row.

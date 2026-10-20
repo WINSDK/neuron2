@@ -2,7 +2,8 @@
 //!
 //! Layout: [`cli`] is the word grammar (no flags, no dashes), [`help`] the command vocabulary the
 //! parser checks and `help` renders, [`cmd`] one module per command group, [`out`] the output
-//! contract (every result is a sequence of tables), [`table`] the box-drawing renderer, [`tips`]
+//! contract (every result is a sequence of tables), [`table`] the box-drawing renderer, [`pager`]
+//! the scrolling viewer for output taller than the terminal, [`tips`]
 //! the error "tip:" handler, [`spec`] the text specs and catalogue. Reads are `n2_device::read`;
 //! device selection is `n2_device::Registry::resolve`.
 
@@ -12,6 +13,7 @@ mod cmd;
 mod e2e;
 mod help;
 mod out;
+mod pager;
 mod spec;
 mod table;
 #[cfg(test)]
@@ -34,9 +36,13 @@ fn execute(parsed: cli::Parsed) -> anyhow::Result<out::Out> {
 
 fn print(o: &out::Out, all: bool) {
     // std writes UTF-8 to a Windows console as UTF-16, so the box glyphs need no code page.
-    // Tall output is cut to the terminal height only on a terminal, and never with `all`.
-    let height = if all { None } else { table::detect_height() };
-    let text = o.render_fit(table::detect_style(), table::detect_width(), height);
+    let style = table::detect_style();
+    let text = o.render(style, table::detect_width());
+    // Taller than the terminal, on a terminal, without `all`: scroll it in the pager instead.
+    // The pager re-fits the tables to the width the terminal has when it is resized.
+    if pager::page_if_needed(all, &text, &|cols| o.render(style, Some(cols))) {
+        return;
+    }
     let _ = writeln!(std::io::stdout(), "{text}");
 }
 

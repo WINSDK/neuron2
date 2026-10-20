@@ -125,8 +125,8 @@ pub fn width_from(columns: Option<&str>) -> Option<usize> {
         .filter(|&w| w >= 20)
 }
 
-/// The width to fit to: `COLUMNS` when sane; else, on a terminal, the console window's width
-/// (Windows) or 100; else `None` (piped output is not wrapped).
+/// The width to fit to: `COLUMNS` when sane; else, on a terminal, the terminal's width or 100;
+/// else `None` (piped output is not wrapped).
 #[must_use]
 pub fn width_for(
     columns: Option<&str>,
@@ -144,60 +144,7 @@ pub fn detect_width() -> Option<usize> {
         std::env::var("COLUMNS").ok().as_deref(),
         is_terminal,
         if is_terminal {
-            console_size().map(|(w, _)| w)
-        } else {
-            None
-        },
-    )
-}
-
-#[cfg(windows)]
-fn console_size() -> Option<(usize, usize)> {
-    use windows_sys::Win32::System::Console::{
-        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
-    };
-    // SAFETY: a read-only query on this process's own stdout handle; the info struct is plain
-    // data that the call fills in, and a failed call is reported as zero.
-    let info = unsafe {
-        let mut info: CONSOLE_SCREEN_BUFFER_INFO = std::mem::zeroed();
-        if GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &raw mut info) == 0 {
-            return None;
-        }
-        info
-    };
-    let w = i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1;
-    let h = i32::from(info.srWindow.Bottom) - i32::from(info.srWindow.Top) + 1;
-    Some((usize::try_from(w).ok()?, usize::try_from(h).ok()?)).filter(|&(w, h)| w >= 20 && h >= 3)
-}
-
-#[cfg(not(windows))]
-fn console_size() -> Option<(usize, usize)> {
-    None
-}
-
-/// The height to fit to: only on a terminal (a pipe always gets everything), from the console
-/// window or `LINES`; `None` when unknown, which means unlimited.
-#[must_use]
-pub fn height_for(lines: Option<&str>, is_terminal: bool, console: Option<usize>) -> Option<usize> {
-    if !is_terminal {
-        return None;
-    }
-    console.or_else(|| {
-        lines
-            .and_then(|l| l.trim().parse::<usize>().ok())
-            .filter(|&h| h >= 3)
-    })
-}
-
-/// The height of this process's terminal, if it is one and says how tall it is.
-#[must_use]
-pub fn detect_height() -> Option<usize> {
-    let is_terminal = std::io::stdout().is_terminal();
-    height_for(
-        std::env::var("LINES").ok().as_deref(),
-        is_terminal,
-        if is_terminal {
-            console_size().map(|(_, h)| h)
+            crate::pager::size().map(|(w, _)| w)
         } else {
             None
         },
@@ -328,38 +275,6 @@ impl Table {
             .collect();
         row.resize(self.cols.len(), String::new());
         self.rows.push(row);
-    }
-
-    /// The number of body rows.
-    #[must_use]
-    pub fn row_count(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// The title, when there is one.
-    #[must_use]
-    pub fn title_text(&self) -> Option<&str> {
-        self.title.as_deref()
-    }
-
-    /// A copy keeping only the last `keep` rows; the rows before them become one row
-    /// `… N more rows (add: all)`. Title and header stay.
-    #[must_use]
-    pub fn elided(&self, keep: usize) -> Table {
-        let total = self.rows.len();
-        if total <= keep {
-            return self.clone();
-        }
-        let mut t = self.clone();
-        let cut = total - keep;
-        t.rows.drain(..cut);
-        let mut note = vec![String::new(); self.cols.len()];
-        note[0] = format!(
-            "… {cut} more row{} (add: all)",
-            if cut == 1 { "" } else { "s" }
-        );
-        t.rows.insert(0, note);
-        t
     }
 
     #[cfg(test)]
@@ -905,7 +820,6 @@ mod tests {
         let s = t.render(Style::Ascii, None);
         assert!(s.contains("| a = 1 |") && s.contains("| b = 2 |"), "{s}");
         let f = Table::fields("x");
-        assert_eq!(f.title_text(), Some("x"));
         assert!(f.render(Style::Ascii, None).contains("| FIELD  | VALUE |"));
     }
 

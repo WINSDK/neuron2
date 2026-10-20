@@ -27,6 +27,8 @@ neuron2 bind set 0x40 ctrl+s        # button -> key, written to the live profile
 neuron2 bind set 0x40 ctrl+s persist  # ... and to the active onboard slot, both read back
 neuron2 profile save work           # capture the device into a profile
 neuron2 profile apply work
+neuron2 catalogue keys
+neuron2 catalogue keys all
 neuron2 polling help                # verbs, arguments, modifier words, examples
 neuron2 dpi set 1600 safe           # read-only: refuses the write
 ```

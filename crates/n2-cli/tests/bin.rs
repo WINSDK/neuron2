@@ -151,3 +151,35 @@ fn help_prints_tables_and_needs_no_device() {
         "{p}"
     );
 }
+
+#[test]
+fn tall_piped_output_is_printed_whole_without_escapes_or_elision() {
+    let tmp = TempDir::new("bin-tall");
+    // far taller than any terminal; stdout is a pipe, so nothing pages or cuts
+    let o = neuron2(&tmp, &["catalogue", "keys"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let text = out(&o);
+    assert!(text.lines().count() > 60, "a tall result: {text}");
+    assert!(!text.contains('\u{1b}'), "no escape sequences: {text:?}");
+    assert!(!text.contains("more row"), "no elision row: {text}");
+    assert!(text.is_ascii());
+    assert!(
+        text.starts_with("+-"),
+        "the top of the table is there: {text}"
+    );
+    assert!(
+        text.contains("| next"),
+        "and the bottom, the next table: {text}"
+    );
+    // the same with every modifier that used to matter
+    let all = neuron2(&tmp, &["catalogue", "keys", "all"]);
+    assert_eq!(out(&all), text, "`all` changes nothing on a pipe");
+    // a terminal-height hint in the environment does not cut a pipe either
+    let lines = Command::new(env!("CARGO_BIN_EXE_neuron2"))
+        .args(["catalogue", "keys"])
+        .env("NEURON2_RUN_DIR", tmp.path())
+        .env("LINES", "10")
+        .output()
+        .unwrap();
+    assert_eq!(out(&lines), text);
+}
