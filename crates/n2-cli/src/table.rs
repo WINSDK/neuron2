@@ -946,7 +946,7 @@ mod tests {
         ]);
         t.push([
             "persist",
-            "store onboard (buttons: unproven)",
+            "store onboard (buttons: the active onboard slot)",
             "bind set, profile apply",
         ]);
         t

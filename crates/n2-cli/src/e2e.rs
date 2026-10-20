@@ -687,15 +687,162 @@ fn bind_refusals() {
         "the output kind wins over the inner key error"
     );
     assert_eq!(r.setters().len(), before, "refusals write nothing");
-    let p = r.ok(&["bind", "set", "0x40", "key:a", "persist"]);
-    assert!(p.contains("bind set (onboard, not hardware-proven)"), "{p}");
     let ok = r.ok(&["bind", "set", "0x40", "mouse:back", "unverified"]);
     assert!(
         has_row(
             &ok,
-            &["button 64", "key:a", "mouse:back", "mouse:back", "verified"]
+            &["button 64", "key:1", "mouse:back", "mouse:back", "verified"]
         ),
         "{ok}"
+    );
+}
+
+#[test]
+fn bind_persist_writes_the_live_profile_and_the_active_onboard_slot() {
+    let r = Rig::new();
+    let p = r.ok(&["bind", "set", "0x40", "key:a", "persist"]);
+    assert_boxes(&p);
+    assert!(
+        p.contains("bind set (live profile + onboard slot 1)"),
+        "the title names exactly the slots written: {p}"
+    );
+    for slot in ["live profile", "onboard slot 1"] {
+        assert!(
+            has_row(
+                &p,
+                &[
+                    &format!("button 64 ({slot})"),
+                    "key:1",
+                    "key:a",
+                    "key:a",
+                    "verified"
+                ]
+            ),
+            "{slot}: {p}"
+        );
+    }
+    assert!(
+        p.contains("written to onboard slot 1") && p.contains("not yet confirmed on hardware"),
+        "the replug claim stays honest: {p}"
+    );
+    let sent = r.mock.args_sent(2, 0x0C);
+    assert_eq!(
+        sent.iter().map(|a| a[0]).collect::<Vec<_>>(),
+        vec![0, 1],
+        "live first, then slot 1"
+    );
+    assert!(has_row(
+        &r.ok(&["bind", "slot", "1"]),
+        &["64", "1", "custom", "key:a"]
+    ));
+
+    // a live-only change leaves the stored slot alone
+    let v = r.ok(&["bind", "set", "0x40", "key:b"]);
+    assert!(v.contains("bind set (live profile)"), "{v}");
+    assert!(!v.contains("onboard"), "{v}");
+    assert!(has_row(
+        &r.ok(&["bind", "slot", "1"]),
+        &["64", "1", "custom", "key:a"]
+    ));
+
+    // clear persist puts both back
+    let c = r.ok(&["bind", "clear", "64", "persist"]);
+    assert!(
+        c.contains("bind clear (live profile + onboard slot 1)"),
+        "{c}"
+    );
+    assert!(
+        has_row(
+            &c,
+            &[
+                "button 64 (onboard slot 1)",
+                "key:a",
+                "factory (1)",
+                "key:1",
+                "verified"
+            ]
+        ),
+        "{c}"
+    );
+    r.ok(&["bind", "set", "0x40", "key:c", "persist"]);
+    let all = r.ok(&["bind", "clear", "all", "persist"]);
+    assert!(
+        all.contains("bind clear all (live profile + onboard slot 1)"),
+        "{all}"
+    );
+    assert!(has_row(
+        &r.ok(&["bind", "slot", "1"]),
+        &["64", "1", "factory", "key:1"]
+    ));
+}
+
+#[test]
+fn bind_persist_on_a_device_without_onboard_slots_is_refused_before_any_write() {
+    let lock = n2_testkit::lock();
+    let tmp = TempDir::new("e2e-noslots");
+    let _pin = n2_fs::RunDirPin::to(tmp.path());
+    let mock = Arc::new(naga_phantom());
+    let _bus = n2_testkit::bus(std::slice::from_ref(&mock));
+    let mut def = naga_def();
+    def.onboard_profiles = 0;
+    let reg = Registry::from_defs(vec![def]);
+    let e = run_cmd(&reg, &["bind", "set", "0x40", "key:a", "persist"]).unwrap_err();
+    assert_eq!(kind_of(&e), Some(ErrorKind::Unsupported), "{e:#}");
+    assert!(
+        format!("{e:#}").contains("no onboard button profiles"),
+        "{e:#}"
+    );
+    assert!(mock.args_sent(2, 0x0C).is_empty(), "nothing was written");
+    drop(lock);
+}
+
+#[test]
+fn profile_apply_persist_lands_bindings_onboard_and_save_persist_reads_them_back() {
+    let r = Rig::new();
+    let mut p = n2_settings::Profile::new("keep");
+    let mut set = n2_settings::BindingSet::new();
+    set.bind(n2_settings::Button(BUTTON), "ctrl+s".parse().unwrap());
+    p.bindings = Some(set);
+    p.save().unwrap();
+    let a = r.ok(&["profile", "apply", "keep", "persist"]);
+    assert!(
+        has_row(
+            &a,
+            &[
+                "applied",
+                "button 64 = ctrl+s (live profile + onboard slot 1)"
+            ]
+        ),
+        "{a}"
+    );
+    let backups: Vec<String> = crate::testing::rows(&a)
+        .into_iter()
+        .filter(|r| cell(r, 0) == "backup")
+        .map(|r| cell(&r, 1).to_string())
+        .collect();
+    assert_eq!(backups.len(), 2, "{a}");
+    assert!(backups[0].starts_with("live profile button table"), "{a}");
+    assert!(backups[1].starts_with("onboard slot 1 button table"), "{a}");
+    assert!(a.contains("written to onboard slot 1"), "{a}");
+
+    // change only the live profile, then capture the onboard plane: it still holds ctrl+s
+    r.ok(&["bind", "set", "0x40", "key:z"]);
+    let s = r.ok(&["profile", "save", "stored", "persist"]);
+    assert!(has_row(&s, &["store", "captured onboard"]), "{s}");
+    let shown = r.ok(&["profile", "stored"]);
+    assert!(
+        crate::testing::rows(&shown)
+            .iter()
+            .any(|r| cell(r, 1).contains("ctrl+s")),
+        "{shown}"
+    );
+    let live = r.ok(&["profile", "save", "now"]);
+    assert!(live.contains("captured live session"), "{live}");
+    assert!(
+        crate::testing::rows(&r.ok(&["profile", "now"]))
+            .iter()
+            .any(|r| cell(r, 1).contains("\"z\"")),
+        "the live capture reads the live profile"
     );
 }
 

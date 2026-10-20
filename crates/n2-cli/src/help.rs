@@ -90,7 +90,7 @@ pub const MODIFIERS: [(&str, &str, &str); 7] = [
     ),
     (
         "persist",
-        "store onboard (buttons: not hardware-proven; profiles: flash when applied)",
+        "store onboard (buttons: live profile + the active onboard slot, read back; replug survival unconfirmed. profiles: flash when applied)",
         "bind set|clear, profile apply|save",
     ),
     (
@@ -373,6 +373,7 @@ pub static GROUPS: [GroupSpec; 12] = [
             "neuron2 bind slot 2",
             "neuron2 bind set 0x40 ctrl+s",
             "neuron2 bind set 0x40 mouse:back unverified",
+            "neuron2 bind set 0x40 ctrl+s persist",
             "neuron2 bind clear all",
         ],
     },

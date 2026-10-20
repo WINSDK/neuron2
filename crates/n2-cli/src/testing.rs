@@ -12,6 +12,8 @@ pub const NAGA_PID: u16 = 0xa7;
 /// The one button the trimmed definition keeps (its factory key is `1`, usage 0x1e).
 pub const BUTTON: u8 = 0x40;
 pub const BUTTON_STOCK: u8 = 0x1e;
+/// The active onboard profile the phantom reports (`05/84`); its button starts factory there too.
+pub const ACTIVE_SLOT: u8 = 1;
 
 /// The curated Naga V2 Pro definition with a single listed button, so the phantom's one button
 /// register is faithful for every button the definition names.
@@ -22,9 +24,10 @@ pub fn naga_def() -> DeviceDef {
 }
 
 /// A phantom Naga: 800 DPI, 1000 Hz, a two-stage table, 50% brightness, 80% battery, firmware
-/// mode, factory button. Every writable register is stateful, so writes become visible to their
-/// getters and read-back verification can pass; DPI, stages and brightness are kept per plane and
-/// buttons per `[profile, button, shift]`, like the firmware.
+/// mode, factory button in the live profile and in the active onboard slot 1. Every writable
+/// register is stateful, so writes become visible to their getters and read-back verification can
+/// pass; DPI, stages and brightness are kept per plane and buttons per `[profile, button, shift]`,
+/// like the firmware.
 pub fn naga_phantom() -> MockDevice {
     let stages = |plane: u8| {
         [
@@ -49,6 +52,11 @@ pub fn naga_phantom() -> MockDevice {
             (0x02, 0x8c),
             &[0, BUTTON, 0, 2, 1, 0, BUTTON_STOCK, 0, 0, 0],
         )
+        .seeding(
+            (0x02, 0x8c),
+            &[ACTIVE_SLOT, BUTTON, 0, 2, 1, 0, BUTTON_STOCK, 0, 0, 0],
+        )
+        .answering(0x05, 0x84, &[ACTIVE_SLOT])
         .answering(0x07, 0x80, &[0, 204])
         .answering(0x07, 0x84, &[0, 0]);
     for plane in [0u8, 1] {

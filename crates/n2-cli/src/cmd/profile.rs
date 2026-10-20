@@ -214,10 +214,10 @@ fn apply(
     if report.applied.is_empty() && report.skipped.is_empty() {
         t.push(["nothing", "nothing to apply"]);
     }
-    if let Some(b) = &report.backup {
+    for (slot, b) in &report.backups {
         t.push([
             "backup".to_string(),
-            format!("button table backed up to {}", b.display()),
+            format!("{slot} button table backed up to {}", b.display()),
         ]);
     }
     t.push([
@@ -230,6 +230,10 @@ fn apply(
     ]);
     let mut out = Out::one(t);
     out.notes("profile warnings", &warnings);
+    out.notes(
+        "notes",
+        &crate::cmd::bind::onboard_notes(&report.button_slots),
+    );
     Ok(out)
 }
 
@@ -349,16 +353,34 @@ fn backup(ctx: &Ctx<'_>) -> Result<Out> {
         let settings_path = dir.join(format!("settings-{}-{now}.toml", pid_hex(d.pid)));
         n2_fs::atomic_write(&settings_path, migrate::render(&snapshot)?.as_bytes())
             .with_context(|| format!("writing {}", settings_path.display()))?;
-        let buttons_path = if d.def.buttons.is_empty() {
-            None
-        } else {
-            Some(Backup::capture(&d, ButtonSlot::Direct, now)?.save_in(&dir)?)
-        };
+        // The live profile, and the onboard slot a persisted write would change, when the
+        // device has one; an onboard slot that cannot be resolved is a note, not a failure.
+        let mut button_paths = Vec::new();
+        if !d.def.buttons.is_empty() {
+            let mut slots = vec![ButtonSlot::Direct];
+            if d.def.onboard_profiles > 0 {
+                match n2_device::read::button_persist_slot(&d) {
+                    Ok(s) => slots.push(s),
+                    Err(e) => notes.push(format!(
+                        "{}: onboard buttons not backed up ({e:#})",
+                        d.def.name
+                    )),
+                }
+            }
+            for slot in slots {
+                let path = Backup::capture(&d, slot, now)?.save_in(&dir)?;
+                button_paths.push(path.display().to_string());
+            }
+        }
         t.push([
             d.def.name.clone(),
             pid_hex(d.pid),
             settings_path.display().to_string(),
-            buttons_path.map_or_else(|| "-".to_string(), |b| b.display().to_string()),
+            if button_paths.is_empty() {
+                "-".to_string()
+            } else {
+                button_paths.join("\n")
+            },
         ]);
         notes.extend(
             device_notes
