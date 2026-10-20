@@ -4,8 +4,8 @@
 use crate::MockDevice;
 use n2_data::ledger::{
     BRIGHTNESS_GET, BRIGHTNESS_SET, BUTTON_FUNCTION_GET, BUTTON_FUNCTION_SET, DEVICE_MODE_GET,
-    DEVICE_MODE_SET, DPI_GET, DPI_SET, DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, Op, POLLING_GET,
-    POLLING_SET,
+    DEVICE_MODE_SET, DPI_GET, DPI_SET, DPI_STAGES_ACTIVE_GET, DPI_STAGES_SET, ONBOARD_PROFILE_GET,
+    Op, POLLING_GET, POLLING_SET,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -75,7 +75,10 @@ const NAGA_REGISTERS: &[(Op, Op, usize)] = &[
 
 /// A phantom Naga (pid `0xA7`) whose every writable register is a stateful set/get pair, so the
 /// gate's read-back verification runs for real; the custom-frame row command is acknowledged.
-/// Nothing is seeded: a getter answers only after its setter ran (seed with `seeding`).
+/// Button functions are kept per `[profile, button, shift]`, so the direct profile and each onboard
+/// slot are independent registers. The active onboard profile (`05/84`) answers slot 1
+/// ([`NAGA_ACTIVE_SLOT`]). Nothing else is seeded: a getter answers only after its setter ran
+/// (seed with `seeding`).
 #[must_use]
 pub fn naga_phantom() -> MockDevice {
     let mut m = MockDevice::razer(0xA7, "Naga");
@@ -89,7 +92,15 @@ pub fn naga_phantom() -> MockDevice {
     }
     m.stateful((0x0F, 0x02), (0x0F, 0x82))
         .answering(0x0F, 0x03, &[])
+        .answering(
+            ONBOARD_PROFILE_GET.class,
+            ONBOARD_PROFILE_GET.id,
+            &[NAGA_ACTIVE_SLOT],
+        )
 }
+
+/// The active onboard profile slot [`naga_phantom`] reports.
+pub const NAGA_ACTIVE_SLOT: u8 = 1;
 
 /// [`naga_phantom`], shared.
 #[must_use]

@@ -46,6 +46,9 @@ pub enum Fault {
     Yank,
     /// This one call errors; normal service resumes after it.
     Blip,
+    /// No fault: this conversation is served normally. Queue it to aim a later fault at the Nth
+    /// conversation.
+    Pass,
 }
 
 struct Pending {
@@ -429,6 +432,27 @@ mod tests {
             Some(Status::Unsupported),
             "an unwritten, unseeded register"
         );
+        // the profile byte is part of the key: an onboard slot is its own register
+        let _ = ask(&h, 1, 2, 0x0C, &[2, 0x40, 0, 2, 2, 0, 0x06]);
+        assert_eq!(ask(&h, 1, 2, 0x8C, &[2, 0x40, 0]).1[15], 0x06);
+        assert_eq!(
+            ask(&h, 1, 2, 0x8C, &[0, 0x40, 0]).1[15],
+            0x04,
+            "the direct profile keeps its own record"
+        );
+        let (_, f) = ask(&h, 1, 2, 0x8C, &[3, 0x40, 0]);
+        assert_eq!(
+            razer_reply_status(&f, 1, 2, 0x8C),
+            Some(Status::Unsupported),
+            "another slot is untouched"
+        );
+    }
+
+    #[test]
+    fn the_naga_phantom_reports_its_active_onboard_slot() {
+        let d = crate::naga();
+        let (_, f) = ask(&d.handle(), 1, 0x05, 0x84, &[]);
+        assert_eq!(f[9], crate::NAGA_ACTIVE_SLOT);
     }
 
     #[test]
@@ -464,6 +488,22 @@ mod tests {
         let mut out = [0xEEu8; BUF_LEN];
         assert_eq!(hd.get_feature(&mut out).unwrap(), 10);
         assert_eq!(out[10], 0xEE);
+    }
+
+    #[test]
+    fn pass_aims_a_later_fault() {
+        let d = dev();
+        d.inject(Fault::Pass);
+        d.inject(Fault::CrcCorrupt);
+        let h = d.handle();
+        let (_, f) = ask(&h, 0x1F, 4, 0x85, &[]);
+        assert_eq!(razer_reply_status(&f, 0x1F, 4, 0x85), Some(Status::Success));
+        let (_, f) = ask(&h, 0x1F, 4, 0x85, &[]);
+        assert_eq!(
+            razer_reply_status(&f, 0x1F, 4, 0x85),
+            None,
+            "second one hit"
+        );
     }
 
     #[test]

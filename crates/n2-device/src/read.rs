@@ -297,6 +297,57 @@ pub fn button_function(
     Ok(ButtonRecord(r))
 }
 
+/// The active onboard profile slot (`05/84` -> `args[0]`), checked against the slots the
+/// definition declares. Fails when the definition has no `onboard_profile` getter.
+pub fn onboard_profile(dev: &Device) -> Result<ButtonSlot> {
+    let op = ledger::ONBOARD_PROFILE_GET;
+    ensure!(
+        dev.def.has_command(op.name),
+        ErrorKind::Unsupported.error(format!(
+            "'{}' has no active onboard profile getter ('{}')",
+            dev.def.name, op.name
+        ))
+    );
+    let a = dev.exec_dynamic(op.class, op.id, op.size, &[])?;
+    let slot =
+        ButtonSlot::from_byte(a[0]).filter(|s| s.is_onboard() && dev.def.has_button_slot(*s));
+    match slot {
+        Some(s) => Ok(s),
+        None => bail!(
+            "'{}' reports active onboard profile {} but declares slots 1..={}; refusing to guess",
+            dev.def.name,
+            a[0],
+            dev.def.onboard_profiles
+        ),
+    }
+}
+
+/// The onboard slot a persisted button write lands in (after the live profile), and the slot a
+/// persisted capture reads buttons from: the device's ACTIVE onboard profile (the one the firmware
+/// loads at power-up) when the definition has the `onboard_profile` getter, else slot 1 (the
+/// firmware's default backing profile). Fails with `Unsupported` when the definition declares no
+/// onboard slots, and when the active slot cannot be read: a persisted write never guesses.
+pub fn button_persist_slot(dev: &Device) -> Result<ButtonSlot> {
+    let def = &dev.def;
+    ensure!(
+        def.has_button_slot(ButtonSlot::Onboard(1)),
+        ErrorKind::Unsupported.error(format!(
+            "'{}' declares no onboard button profiles; buttons can only be written to the live profile (drop `persist`)",
+            def.name
+        ))
+    );
+    if def.has_command(ledger::ONBOARD_PROFILE_GET.name) {
+        onboard_profile(dev).map_err(|e| {
+            e.context(ErrorKind::Unsupported.error(format!(
+                "cannot tell which onboard profile '{}' uses, so a persisted button write has no target",
+                def.name
+            )))
+        })
+    } else {
+        Ok(ButtonSlot::Onboard(1))
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -492,6 +543,61 @@ mod tests {
             }
             .pct_remaining(),
             0
+        );
+    }
+
+    #[test]
+    fn the_persist_slot_is_the_active_onboard_profile_and_never_a_guess() {
+        // active slot 3 of 5
+        let m = Arc::new(MockDevice::razer(0xA7, "n").answering(0x05, 0x84, &[3]));
+        let d = naga_over(&m);
+        assert_eq!(onboard_profile(&d).unwrap(), ButtonSlot::Onboard(3));
+        assert_eq!(button_persist_slot(&d).unwrap(), ButtonSlot::Onboard(3));
+        // a reply outside the declared slots (0, or 6 of 5) is refused, not clamped
+        for bad in [0u8, 6] {
+            let m = Arc::new(MockDevice::razer(0xA7, "n").answering(0x05, 0x84, &[bad]));
+            let e = button_persist_slot(&naga_over(&m)).unwrap_err();
+            assert_eq!(kind_of(&e), Some(ErrorKind::Unsupported), "{e:#}");
+            assert!(format!("{e:#}").contains("refusing to guess"), "{e:#}");
+        }
+        // the getter failing is not a silent fallback to slot 1
+        let m = Arc::new(MockDevice::razer(0xA7, "n").refusing(0x05, 0x84, 3));
+        assert!(button_persist_slot(&naga_over(&m)).is_err());
+        // no getter in the definition: the firmware's default slot 1
+        let mut def = crate::registry::builtin_def("naga").unwrap();
+        def.commands.remove("onboard_profile");
+        let m = Arc::new(MockDevice::razer(0xA7, "n"));
+        let d = Device::with_transport(def.clone(), 0xA7, Box::new(m.handle()));
+        assert_eq!(button_persist_slot(&d).unwrap(), ButtonSlot::Onboard(1));
+        assert!(m.asked().is_empty());
+        assert_eq!(
+            kind_of(&onboard_profile(&d).unwrap_err()),
+            Some(ErrorKind::Unsupported)
+        );
+        // no onboard slots declared at all: Unsupported, nothing asked
+        def.onboard_profiles = 0;
+        let d = Device::with_transport(def, 0xA7, Box::new(m.handle()));
+        let e = button_persist_slot(&d).unwrap_err();
+        assert_eq!(kind_of(&e), Some(ErrorKind::Unsupported), "{e:#}");
+        assert!(m.asked().is_empty());
+    }
+
+    #[test]
+    fn button_reads_address_the_slot_asked_for() {
+        let m = Arc::new(MockDevice::razer(0xA7, "n").answering(
+            0x02,
+            0x8C,
+            &[2, 0x40, 0, 2, 2, 0, 0x04, 0, 0, 0],
+        ));
+        let d = naga_over(&m);
+        assert_eq!(
+            button_function(&d, ButtonSlot::Onboard(2), 0x40, false).unwrap(),
+            ButtonRecord([2, 2, 0, 0x04, 0, 0, 0])
+        );
+        assert_eq!(&m.args_sent(2, 0x8C)[0][..3], &[2, 0x40, 0]);
+        assert!(
+            button_function(&d, ButtonSlot::Direct, 0x40, false).is_err(),
+            "a reply echoing another slot is refused"
         );
     }
 }

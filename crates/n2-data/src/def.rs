@@ -140,6 +140,11 @@ pub struct DeviceDef {
     /// Buttons whose function the firmware can reassign (`[[buttons]]`).
     #[serde(default)]
     pub buttons: Vec<ButtonSpec>,
+    /// How many onboard button-profile slots the firmware has (`1..=N`, at most
+    /// `ButtonSlot::MAX_ONBOARD`). `0` (the default) declares none: button writes are then
+    /// live-profile only and a persisted button write is refused.
+    #[serde(default)]
+    pub onboard_profiles: u8,
     #[serde(default)]
     pub custody: Custody,
 }
@@ -194,6 +199,18 @@ impl DeviceDef {
     #[must_use]
     pub fn button(&self, id: u8) -> Option<&ButtonSpec> {
         self.buttons.iter().find(|b| b.id == id)
+    }
+
+    /// Does the device have button profile `slot`? The direct profile always exists; an onboard
+    /// slot must be within `1..=onboard_profiles` (and never above `ButtonSlot::MAX_ONBOARD`).
+    #[must_use]
+    pub fn has_button_slot(&self, slot: crate::ButtonSlot) -> bool {
+        match slot {
+            crate::ButtonSlot::Direct => true,
+            crate::ButtonSlot::Onboard(n) => {
+                n >= 1 && n <= self.onboard_profiles.min(crate::ButtonSlot::MAX_ONBOARD)
+            }
+        }
     }
 
     /// Does the device expose `cap`? True iff every required command is present (plus the
@@ -276,8 +293,24 @@ mod tests {
                 id: 5,
                 stock_usage: 0x1e,
             }],
+            onboard_profiles: 0,
             custody: Custody::Firmware,
         }
+    }
+
+    #[test]
+    fn button_slots_follow_the_declared_onboard_count() {
+        use crate::ButtonSlot;
+        let mut d = def();
+        assert!(d.has_button_slot(ButtonSlot::Direct));
+        assert!(!d.has_button_slot(ButtonSlot::Onboard(1)), "none declared");
+        d.onboard_profiles = 3;
+        assert!(d.has_button_slot(ButtonSlot::Onboard(1)));
+        assert!(d.has_button_slot(ButtonSlot::Onboard(3)));
+        assert!(!d.has_button_slot(ButtonSlot::Onboard(4)));
+        assert!(!d.has_button_slot(ButtonSlot::Onboard(0)));
+        d.onboard_profiles = 9;
+        assert!(!d.has_button_slot(ButtonSlot::Onboard(6)), "capped at 5");
     }
 
     #[test]

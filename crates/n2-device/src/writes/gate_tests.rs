@@ -188,10 +188,11 @@ fn a_device_without_the_capability_is_refused_before_the_wire() {
         g.write_button(
             0x40,
             ButtonRecord([2, 1, 0, 0x1E, 0, 0, 0]),
-            Store::Volatile
+            ButtonSlot::Direct
         )
         .is_err()
     );
+    assert!(g.button_slots(Store::Persist).is_err());
     assert!(m.asked().is_empty());
 }
 
@@ -389,17 +390,17 @@ fn button_writes_go_to_the_direct_profile_and_are_verified() {
     let d = over(naga_def(), 0xA7, &m);
     let g = WriteGate::new(&d).unwrap();
     let rec = ButtonRecord([2, 2, 0x02, 0x1B, 0, 0, 0]);
-    g.write_button(0x4B, rec, Store::Volatile).unwrap();
+    g.write_button(0x4B, rec, ButtonSlot::Direct).unwrap();
     assert_eq!(
         &m.args_sent(2, 0x0C)[0][..10],
         &[0, 0x4B, 0, 2, 2, 0x02, 0x1B, 0, 0, 0]
     );
     assert_eq!(
-        read::button_function(&d, n2_data::ButtonSlot::Direct, 0x4B, false).unwrap(),
+        read::button_function(&d, ButtonSlot::Direct, 0x4B, false).unwrap(),
         rec
     );
     // not a button this def lists
-    let e = g.write_button(0x10, rec, Store::Volatile).unwrap_err();
+    let e = g.write_button(0x10, rec, ButtonSlot::Direct).unwrap_err();
     assert!(
         e.to_string()
             .contains("lists no firmware-assignable button"),
@@ -407,8 +408,12 @@ fn button_writes_go_to_the_direct_profile_and_are_verified() {
     );
     // a record whose length byte overruns its data
     assert!(
-        g.write_button(0x4B, ButtonRecord([2, 9, 0, 0, 0, 0, 0]), Store::Volatile)
-            .is_err()
+        g.write_button(
+            0x4B,
+            ButtonRecord([2, 9, 0, 0, 0, 0, 0]),
+            ButtonSlot::Direct
+        )
+        .is_err()
     );
     assert_eq!(
         m.args_sent(2, 0x0C).len(),
@@ -431,10 +436,150 @@ fn a_button_the_device_does_not_hold_fails_verification() {
         .write_button(
             0x4B,
             ButtonRecord([2, 2, 0, 0x1B, 0, 0, 0]),
-            Store::Volatile,
+            ButtonSlot::Direct,
         )
         .unwrap_err();
     assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
+}
+
+#[test]
+fn a_button_write_lands_in_the_onboard_slot_it_names_and_is_verified_there() {
+    let _l = n2_testkit::lock();
+    let m = naga_mock();
+    let d = over(naga_def(), 0xA7, &m);
+    let g = WriteGate::new(&d).unwrap();
+    let rec = ButtonRecord([2, 2, 0x01, 0x16, 0, 0, 0]);
+    g.write_button(0x40, rec, ButtonSlot::Onboard(3)).unwrap();
+    assert_eq!(
+        &m.args_sent(2, 0x0C)[0][..10],
+        &[3, 0x40, 0, 2, 2, 0x01, 0x16, 0, 0, 0],
+        "the profile byte addresses slot 3"
+    );
+    assert_eq!(
+        &m.args_sent(2, 0x8C)[0][..3],
+        &[3, 0x40, 0],
+        "verified on the same slot"
+    );
+    assert_eq!(setters(&m), vec![(2, 0x0C)], "no commit or switch step");
+    assert_eq!(
+        read::button_function(&d, ButtonSlot::Onboard(3), 0x40, false).unwrap(),
+        rec
+    );
+    // the planes are independent: the direct profile and the other slots never saw it
+    for other in [ButtonSlot::Direct, ButtonSlot::Onboard(1)] {
+        assert!(
+            read::button_function(&d, other, 0x40, false).is_err(),
+            "{other} is untouched"
+        );
+    }
+    let live = ButtonRecord([2, 2, 0, 0x04, 0, 0, 0]);
+    g.write_button(0x40, live, ButtonSlot::Direct).unwrap();
+    assert_eq!(
+        read::button_function(&d, ButtonSlot::Onboard(3), 0x40, false).unwrap(),
+        rec,
+        "a live write leaves the onboard slot alone"
+    );
+}
+
+#[test]
+fn slots_the_device_does_not_declare_are_refused_before_the_wire() {
+    let _l = n2_testkit::lock();
+    let m = naga_mock();
+    let rec = ButtonRecord([2, 2, 0, 0x04, 0, 0, 0]);
+    let d = over(naga_def(), 0xA7, &m);
+    let g = WriteGate::new(&d).unwrap();
+    for bad in [ButtonSlot::Onboard(0), ButtonSlot::Onboard(6)] {
+        let e = g.write_button(0x40, rec, bad).unwrap_err();
+        assert_eq!(
+            kind_of(&e),
+            Some(ErrorKind::BadInput(Subject::Button)),
+            "{e:#}"
+        );
+    }
+    let mut three = naga_def();
+    three.onboard_profiles = 3;
+    let d3 = over(three, 0xA7, &m);
+    let e = WriteGate::new(&d3)
+        .unwrap()
+        .write_button(0x40, rec, ButtonSlot::Onboard(4))
+        .unwrap_err();
+    assert!(e.to_string().contains("slots 1..=3"), "{e}");
+    let mut none = naga_def();
+    none.onboard_profiles = 0;
+    let d0 = over(none, 0xA7, &m);
+    let g0 = WriteGate::new(&d0).unwrap();
+    assert!(g0.write_button(0x40, rec, ButtonSlot::Onboard(1)).is_err());
+    assert_eq!(
+        kind_of(&g0.button_slots(Store::Persist).unwrap_err()),
+        Some(ErrorKind::Unsupported),
+        "persist has no target on a device without onboard slots"
+    );
+    assert_eq!(
+        g0.button_slots(Store::Volatile).unwrap(),
+        vec![ButtonSlot::Direct]
+    );
+    assert!(m.asked().is_empty(), "nothing reached the wire");
+}
+
+#[test]
+fn persisted_buttons_target_the_live_profile_then_the_active_onboard_slot() {
+    let _l = n2_testkit::lock();
+    let m = Arc::new(n2_testkit::naga_phantom().answering(0x05, 0x84, &[2]));
+    let d = over(naga_def(), 0xA7, &m);
+    let g = WriteGate::new(&d).unwrap();
+    assert_eq!(
+        g.button_slots(Store::Persist).unwrap(),
+        vec![ButtonSlot::Direct, ButtonSlot::Onboard(2)]
+    );
+    assert_eq!(
+        g.button_slots(Store::Volatile).unwrap(),
+        vec![ButtonSlot::Direct]
+    );
+    assert!(setters(&m).is_empty(), "resolving the slots writes nothing");
+}
+
+#[test]
+fn an_onboard_record_the_device_does_not_hold_fails_verification() {
+    let _l = n2_testkit::lock();
+    // accepted, but the slot-1 getter keeps reporting the factory record
+    let m = Arc::new(
+        MockDevice::razer(0xA7, "x")
+            .answering(2, 0x0C, &[])
+            .answering(2, 0x8C, &[1, 0x4B, 0, 2, 1, 0, 0x2E, 0, 0, 0]),
+    );
+    let d = over(naga_def(), 0xA7, &m);
+    let e = WriteGate::new(&d)
+        .unwrap()
+        .write_button(
+            0x4B,
+            ButtonRecord([2, 2, 0, 0x1B, 0, 0, 0]),
+            ButtonSlot::Onboard(1),
+        )
+        .unwrap_err();
+    assert_eq!(kind_of(&e), Some(ErrorKind::VerifyFailed), "{e:#}");
+    assert!(e.to_string().contains("onboard slot 1"), "{e}");
+}
+
+#[test]
+fn a_paused_gate_writes_no_button_to_any_slot() {
+    let _l = n2_testkit::lock();
+    let _u = n2_testkit::on_drop(|| set_writes_paused(false));
+    let m = naga_mock();
+    let d = over(naga_def(), 0xA7, &m);
+    let g = WriteGate::new(&d).unwrap();
+    set_writes_paused(true);
+    let rec = ButtonRecord([2, 2, 0, 0x04, 0, 0, 0]);
+    for slot in [ButtonSlot::Direct, ButtonSlot::Onboard(1)] {
+        assert_eq!(
+            kind_of(&g.write_button(0x40, rec, slot).unwrap_err()),
+            Some(ErrorKind::Paused)
+        );
+    }
+    assert_eq!(
+        kind_of(&g.button_slots(Store::Persist).unwrap_err()),
+        Some(ErrorKind::Paused)
+    );
+    assert!(m.asked().is_empty(), "not even the active-slot read");
 }
 
 #[test]

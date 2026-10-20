@@ -55,12 +55,6 @@ pub fn writes_paused() -> bool {
     PAUSED.load(Ordering::SeqCst)
 }
 
-/// Whether `Store::Persist` button writes are accepted. Flipped to `true` by the project owner, but
-/// the onboard slot protocol is still unproven and [`WriteGate::write_button`] always writes the
-/// volatile direct profile 0, so a "persisted" button write currently lands volatile (known issue,
-/// see docs/REFACTOR_PLAN.md).
-const BUTTON_PERSIST_PROVEN: bool = true;
-
 /// The planes a write must land on, in order: volatile always first, persist only when asked.
 fn planes(store: Store) -> &'static [Store] {
     match store {
@@ -421,14 +415,33 @@ impl<'a> WriteGate<'a> {
 
     // ── buttons ───────────────────────────────────────────────────────────────────────────────
 
-    /// Write one button's function record into the volatile direct profile and verify it against the
-    /// `02/8C` read-back. The button must be one the definition lists. `Persist` is accepted only
-    /// while `BUTTON_PERSIST_PROVEN` is set, and is currently written to the same direct profile 0.
-    pub fn write_button(&self, button: u8, record: ButtonRecord, store: Store) -> Result<()> {
+    /// The button profiles a button write on `store` lands in, in order, like every other write's
+    /// planes: `Volatile` is the live direct profile only; `Persist` is the live profile, then the
+    /// device's persist slot ([`read::button_persist_slot`]: its active onboard profile). Resolved
+    /// BEFORE anything is written, so a device that declares no onboard slots, or whose active slot
+    /// cannot be read, refuses a persisted write without touching the wire.
+    pub fn button_slots(&self, store: Store) -> Result<Vec<ButtonSlot>> {
         ensure!(
-            store == Store::Volatile || BUTTON_PERSIST_PROVEN,
-            "persisting a button function to an onboard profile is not hardware-proven; only volatile button writes are supported"
+            !writes_paused(),
+            ErrorKind::Paused.error("writes are paused (--safe)")
         );
+        self.require(Capability::ButtonFunction)?;
+        match store {
+            Store::Volatile => Ok(vec![ButtonSlot::Direct]),
+            Store::Persist => Ok(vec![
+                ButtonSlot::Direct,
+                read::button_persist_slot(self.device)?,
+            ]),
+        }
+    }
+
+    /// Write one button's function record into exactly `slot` (`02/0C` with the slot's profile
+    /// byte) and verify it against the `02/8C` read-back of that same slot. The button must be one
+    /// the definition lists, and an onboard slot one it declares (`onboard_profiles`). No commit or
+    /// profile-switch step exists in the protocol: the onboard slot is addressed directly, and the
+    /// active profile is left as it is. How far onboard-slot writes are proven on hardware is
+    /// [`ledger::BUTTON_ONBOARD_WRITE`]; the read-back verify runs either way.
+    pub fn write_button(&self, button: u8, record: ButtonRecord, slot: ButtonSlot) -> Result<()> {
         let def = self.def();
         self.require(Capability::ButtonFunction)?;
         ensure!(
@@ -439,19 +452,35 @@ impl<'a> WriteGate<'a> {
             ))
         );
         ensure!(
+            def.has_button_slot(slot),
+            ErrorKind::BadInput(Subject::Button).error(if def.onboard_profiles == 0 {
+                format!(
+                    "'{}' declares no onboard button profiles; {slot} does not exist",
+                    def.name
+                )
+            } else {
+                format!(
+                    "'{}' has onboard button slots 1..={}; {slot} does not exist",
+                    def.name, def.onboard_profiles
+                )
+            })
+        );
+        ensure!(
             record.0[1] <= 5,
             "button record length {} exceeds its 5 data bytes",
             record.0[1]
         );
         self.begin()?;
         let mut args = [0u8; 10];
-        args[..3].copy_from_slice(&[ButtonSlot::Direct.byte(), button, 0x00]);
+        args[..3].copy_from_slice(&[slot.byte(), button, 0x00]);
         args[3..].copy_from_slice(&record.0);
         self.send(ledger::BUTTON_FUNCTION_SET, &args)
-            .with_context(|| format!("button {button:#04x} write (0x02/0x0C) was not accepted"))?;
-        let got = read::button_function(self.device, ButtonSlot::Direct, button, false)
-            .context("button read-back (0x02/0x8C) failed")?;
-        ensure!(got == record, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on button {button:#04x}: wrote {:02x?} but device reports {:02x?}; write NOT trusted", record.0, got.0)));
+            .with_context(|| {
+                format!("button {button:#04x} write to the {slot} (0x02/0x0C) was not accepted")
+            })?;
+        let got = read::button_function(self.device, slot, button, false)
+            .with_context(|| format!("button read-back from the {slot} (0x02/0x8C) failed"))?;
+        ensure!(got == record, ErrorKind::VerifyFailed.error(format!("VERIFY FAILED on button {button:#04x} ({slot}): wrote {:02x?} but device reports {:02x?}; write NOT trusted", record.0, got.0)));
         Ok(())
     }
 

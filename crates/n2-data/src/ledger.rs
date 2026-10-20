@@ -68,6 +68,19 @@ pub const CHARGING_STATUS: Op = Op::new("charging_status", 0x07, 0x84, 0x02, Pro
 pub const STORAGE_INFO: Op = Op::new("storage_info", 0x06, 0x8E, 0x20, Proven);
 pub const STORAGE_COUNTS: Op = Op::new("storage_counts", 0x06, 0x80, 0x20, Proven);
 pub const STORAGE_DIRECTORY: Op = Op::new("storage_directory", 0x06, 0x8D, 0x20, Proven);
+/// The active onboard profile slot (`05/84` -> `args[0]` = 1..=5). Read only, never set here.
+/// Documented upstream (naga-companion, opensnek) and answered `01` on the Naga in a read-only
+/// recon, but not round-trip proven: hence `Documented`.
+pub const ONBOARD_PROFILE_GET: Op = Op::new("onboard_profile", 0x05, 0x84, 0x01, Documented);
+
+/// How far writing a button function into an ONBOARD profile slot (`02/0C` with profile byte
+/// 1..=5, read back through `02/8C` on the same slot) is proven. The frame itself is hardware-proven
+/// on the direct profile 0, and `02/8C` reads of slot 1 are live; an onboard-slot WRITE and its
+/// survival across a power cycle are only documented by third-party Naga V2 Pro tools
+/// (naga-web-setup writes slot 1 and reads it back; naga-companion reports it persists). neuron
+/// never sent one. Gate writes are read-back verified on the slot either way; this says whether
+/// "survives a replug" has been confirmed on hardware.
+pub const BUTTON_ONBOARD_WRITE: Confidence = Documented;
 
 /// Every opcode above, for tests and `--list-protocol` style dumps.
 pub const ALL: &[Op] = &[
@@ -94,6 +107,7 @@ pub const ALL: &[Op] = &[
     STORAGE_INFO,
     STORAGE_COUNTS,
     STORAGE_DIRECTORY,
+    ONBOARD_PROFILE_GET,
 ];
 
 /// Device-mode argument values (`00/04` args `[mode, 0x00]`).

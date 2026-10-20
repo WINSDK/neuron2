@@ -14,7 +14,7 @@ pub mod device;
 pub mod fixtures;
 
 pub use device::{Fault, MockDevice, MockHandle, Plugged};
-pub use fixtures::{OnDrop, TempDir, naga, naga_phantom, on_drop};
+pub use fixtures::{NAGA_ACTIVE_SLOT, OnDrop, TempDir, naga, naga_phantom, on_drop};
 
 use n2_transport::BackendGuard;
 use n2_transport::mock::MockBackend;

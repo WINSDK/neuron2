@@ -27,6 +27,10 @@ event_alias_pids = [0x0529]
 # mode. Normal mode also leaves the DPI/scroll/profile buttons to the firmware.
 custody = "firmware"
 
+# Onboard button-profile slots (02/0C and 02/8C profile byte 1..5). The firmware reports a capacity
+# of 5 (05/8A, read-only recon 2026-07-07). Root-level key: it must sit above [[modes]].
+onboard_profiles = 5
+
 # The device changes USB PID per link mode.
 [[modes]]
 name = "wired"
@@ -119,8 +123,11 @@ size = 0x01
 
 
 # Button function SET: args = [profile, button, hypershift, category, len, data x5]; profile 0 is
-# the volatile direct profile. Verified live 2026-09-29: keyboard record [00 4B 00 02 02 00 0A ..]
-# made the '=' thumb key emit 'g' in firmware.
+# the volatile direct profile, 1..5 the onboard slots. Verified live 2026-09-29: keyboard record
+# [00 4B 00 02 02 00 0A ..] made the '=' thumb key emit 'g' in firmware. Onboard-slot writes
+# (profile 1..5) are documented by naga-web-setup (slot 1, read back) and naga-companion (survives
+# a power cycle); neuron2 verifies them by read-back on the same slot, but replug survival has not
+# been confirmed on this device by this project.
 [commands.set_button_function]
 class = 0x02
 id = 0x0C
@@ -131,6 +138,14 @@ size = 0x0A
 class = 0x02
 id = 0x8C
 size = 0x0A
+
+# Active onboard profile slot (read only): response arg[0] = 1..5. Answered 01 on this mouse in a
+# read-only recon (2026-07-07); naga-companion LED-confirmed it tracks the profile button. A
+# persisted button write targets this slot, so it is the one the firmware loads.
+[commands.onboard_profile]
+class = 0x05
+id = 0x84
+size = 0x01
 
 # Set lighting brightness: args = [varstore, led(0x04 visible region), level 0..255].
 [commands.set_brightness]

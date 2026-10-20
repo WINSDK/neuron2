@@ -51,6 +51,14 @@ pub fn validate_def(def: &DeviceDef) -> Result<()> {
     if def.modes.is_empty() {
         bail!("'{}': declares no product ids (no [[modes]])", def.name);
     }
+    if def.onboard_profiles > n2_data::ButtonSlot::MAX_ONBOARD {
+        bail!(
+            "'{}': onboard_profiles = {} but the button protocol addresses at most {} onboard slots",
+            def.name,
+            def.onboard_profiles,
+            n2_data::ButtonSlot::MAX_ONBOARD
+        );
+    }
     let lighting = def.lighting.iter().flat_map(|l| {
         [
             Some(&l.effect),
@@ -565,6 +573,14 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("does not fit")
+        );
+        let six_slots = good.replace("onboard_profiles = 5", "onboard_profiles = 6");
+        assert_ne!(six_slots, good);
+        assert!(
+            parse_def(&six_slots)
+                .unwrap_err()
+                .to_string()
+                .contains("at most 5 onboard slots")
         );
         assert!(parse_def("name = ").is_err());
     }

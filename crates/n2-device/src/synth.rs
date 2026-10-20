@@ -452,6 +452,7 @@ fn synthesize_with(
         side_plates: None,
         // Button functions are a write surface; synthesis never adopts writes it hasn't proven.
         buttons: Vec::new(),
+        onboard_profiles: 0,
         custody: n2_data::Custody::default(),
     };
     Some(Synthesis {
